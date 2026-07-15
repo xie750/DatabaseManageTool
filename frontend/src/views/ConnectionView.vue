@@ -1,15 +1,34 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { DataAnalysis, Link, Lock, Monitor, Promotion } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import {
+  Activity,
+  ArrowRight,
+  BadgeCheck,
+  Database,
+  KeyRound,
+  Link2,
+  LockKeyhole,
+  PlugZap,
+  Server,
+  ShieldCheck
+} from 'lucide-vue-next';
 import { createConnection, testConnection } from '../api/connection';
 import { setConnection } from '../stores/connectionStore';
 import type { ConnectionRequest } from '../types/connection';
 
+type ToastKind = 'success' | 'error' | 'info';
+
 const router = useRouter();
 const loading = ref(false);
 const lastStatus = ref<'idle' | 'success' | 'error'>('idle');
+const toast = reactive({
+  show: false,
+  kind: 'info' as ToastKind,
+  title: '',
+  message: ''
+});
+
 const form = reactive<ConnectionRequest>({
   dbType: 'MYSQL',
   host: '127.0.0.1',
@@ -18,16 +37,29 @@ const form = reactive<ConnectionRequest>({
   password: ''
 });
 
+let toastTimer: number | undefined;
+
+function showToast(kind: ToastKind, title: string, message = '') {
+  toast.show = true;
+  toast.kind = kind;
+  toast.title = title;
+  toast.message = message;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toast.show = false;
+  }, 3600);
+}
+
 async function runTest() {
   loading.value = true;
   lastStatus.value = 'idle';
   try {
     await testConnection(form);
     lastStatus.value = 'success';
-    ElMessage.success('连接测试成功');
+    showToast('success', '连接测试成功', `${form.host}:${form.port} 可以访问`);
   } catch (error) {
     lastStatus.value = 'error';
-    ElMessage.error((error as Error).message);
+    showToast('error', '连接测试失败', (error as Error).message);
   } finally {
     loading.value = false;
   }
@@ -39,11 +71,11 @@ async function connect() {
   try {
     const connection = await createConnection(form);
     setConnection(connection);
-    ElMessage.success('连接成功，正在进入工作台');
+    showToast('success', '连接成功', '正在进入数据库工作台');
     await router.push('/workspace');
   } catch (error) {
     lastStatus.value = 'error';
-    ElMessage.error((error as Error).message);
+    showToast('error', '连接失败', (error as Error).message);
   } finally {
     loading.value = false;
   }
@@ -51,67 +83,137 @@ async function connect() {
 </script>
 
 <template>
-  <main class="login-shell">
-    <section class="login-intro">
-      <div class="product-mark">
-        <el-icon><DataAnalysis /></el-icon>
-        <span>Web MySQL Console</span>
-      </div>
-      <h1>数据库可视化管理工作台</h1>
-      <p>动态连接 MySQL 实例，集中管理数据库、数据表结构和表数据 CRUD 操作。</p>
-      <div class="intro-grid">
-        <div>
-          <el-icon><Monitor /></el-icon>
-          <strong>实例级管理</strong>
-          <span>连接后浏览全部业务库和表结构。</span>
-        </div>
-        <div>
-          <el-icon><Lock /></el-icon>
-          <strong>安全校验</strong>
-          <span>高危操作二次确认，动态标识符白名单过滤。</span>
-        </div>
-      </div>
-    </section>
-
-    <section class="login-panel">
-      <div class="panel-titleline">
-        <div>
-          <h2>连接 MySQL</h2>
-          <span>填写服务器连接参数</span>
-        </div>
-        <el-tag v-if="lastStatus === 'success'" type="success" effect="light">已通过测试</el-tag>
-        <el-tag v-else-if="lastStatus === 'error'" type="danger" effect="light">连接异常</el-tag>
-      </div>
-
-      <el-form label-position="top" size="large" @submit.prevent>
-        <el-form-item label="数据库类型">
-          <el-select v-model="form.dbType">
-            <el-option label="MySQL" value="MYSQL" />
-          </el-select>
-        </el-form-item>
-
-        <div class="form-grid">
-          <el-form-item label="Host">
-            <el-input v-model.trim="form.host" placeholder="127.0.0.1" />
-          </el-form-item>
-          <el-form-item label="Port">
-            <el-input-number v-model="form.port" :min="1" :max="65535" controls-position="right" />
-          </el-form-item>
+  <main class="min-h-dvh px-4 py-6 sm:px-6 lg:px-8">
+    <div class="mx-auto grid min-h-[calc(100dvh-48px)] max-w-7xl items-center gap-6 lg:grid-cols-[minmax(0,1fr)_460px]">
+      <section class="grid gap-8">
+        <div class="flex items-center gap-3">
+          <div class="grid h-11 w-11 place-items-center rounded-lg border border-teal-200 bg-white text-teal-700 shadow-sm">
+            <Database :size="22" />
+          </div>
+          <div>
+            <p class="text-sm font-semibold text-teal-700">Web MySQL Console</p>
+            <p class="text-xs text-slate-500">Database administration workspace</p>
+          </div>
         </div>
 
-        <el-form-item label="Username">
-          <el-input v-model.trim="form.username" autocomplete="username" placeholder="root" />
-        </el-form-item>
-
-        <el-form-item label="Password">
-          <el-input v-model="form.password" type="password" show-password autocomplete="current-password" />
-        </el-form-item>
-
-        <div class="login-actions">
-          <el-button :icon="Link" :loading="loading" @click="runTest">测试连接</el-button>
-          <el-button type="primary" :icon="Promotion" :loading="loading" @click="connect">进入工作台</el-button>
+        <div class="max-w-3xl">
+          <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm">
+            <Activity :size="14" />
+            面向开发和运维的轻量级 MySQL 工作台
+          </div>
+          <h1 class="text-4xl font-semibold tracking-normal text-slate-950 sm:text-5xl">
+            连接实例后，直接管理库、表结构和行数据。
+          </h1>
+          <p class="mt-5 max-w-2xl text-base leading-8 text-slate-600">
+            保持工具界面的低噪声和高密度：左侧浏览数据库对象，中间处理结构和数据，危险操作统一二次确认。
+          </p>
         </div>
-      </el-form>
-    </section>
+
+        <div class="grid max-w-3xl gap-3 sm:grid-cols-3">
+          <div class="ui-panel p-4">
+            <Server class="mb-3 text-teal-700" :size="21" />
+            <h2 class="font-semibold text-slate-950">实例级浏览</h2>
+            <p class="mt-2 text-sm leading-6 text-slate-500">连接后统一加载数据库和表对象。</p>
+          </div>
+          <div class="ui-panel p-4">
+            <BadgeCheck class="mb-3 text-emerald-700" :size="21" />
+            <h2 class="font-semibold text-slate-950">结构化编辑</h2>
+            <p class="mt-2 text-sm leading-6 text-slate-500">建库、建表、字段约束集中处理。</p>
+          </div>
+          <div class="ui-panel p-4">
+            <ShieldCheck class="mb-3 text-amber-700" :size="21" />
+            <h2 class="font-semibold text-slate-950">高危保护</h2>
+            <p class="mt-2 text-sm leading-6 text-slate-500">删除和修改类操作保留确认路径。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="ui-card p-5 sm:p-6">
+        <div class="mb-6 flex items-start justify-between gap-4">
+          <div>
+            <h2 class="text-xl font-semibold text-slate-950">连接 MySQL</h2>
+            <p class="mt-1 text-sm text-slate-500">填写服务端连接参数</p>
+          </div>
+          <span
+            v-if="lastStatus === 'success'"
+            class="ui-badge ui-badge-primary"
+          >
+            <BadgeCheck :size="14" />
+            已通过测试
+          </span>
+          <span
+            v-else-if="lastStatus === 'error'"
+            class="ui-badge ui-badge-danger"
+          >
+            连接异常
+          </span>
+        </div>
+
+        <form class="grid gap-4" @submit.prevent="connect">
+          <div>
+            <label class="ui-label" for="db-type">数据库类型</label>
+            <select id="db-type" v-model="form.dbType" class="ui-select">
+              <option value="MYSQL">MySQL</option>
+            </select>
+          </div>
+
+          <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_132px]">
+            <div>
+              <label class="ui-label" for="host">Host</label>
+              <div class="relative">
+                <Server class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" :size="16" />
+                <input id="host" v-model.trim="form.host" class="ui-input pl-9" placeholder="127.0.0.1" autocomplete="off" />
+              </div>
+            </div>
+            <div>
+              <label class="ui-label" for="port">Port</label>
+              <input id="port" v-model.number="form.port" class="ui-input" type="number" min="1" max="65535" />
+            </div>
+          </div>
+
+          <div>
+            <label class="ui-label" for="username">Username</label>
+            <div class="relative">
+              <KeyRound class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" :size="16" />
+              <input id="username" v-model.trim="form.username" class="ui-input pl-9" autocomplete="username" placeholder="root" />
+            </div>
+          </div>
+
+          <div>
+            <label class="ui-label" for="password">Password</label>
+            <div class="relative">
+              <LockKeyhole class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" :size="16" />
+              <input id="password" v-model="form.password" class="ui-input pl-9" type="password" autocomplete="current-password" />
+            </div>
+          </div>
+
+          <div class="mt-2 grid gap-3 sm:grid-cols-2">
+            <button class="ui-button ui-button-secondary" type="button" :disabled="loading" @click="runTest">
+              <Link2 />
+              {{ loading ? '测试中...' : '测试连接' }}
+            </button>
+            <button class="ui-button ui-button-primary" type="submit" :disabled="loading">
+              <PlugZap v-if="loading" />
+              <ArrowRight v-else />
+              {{ loading ? '连接中...' : '进入工作台' }}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <div
+      v-if="toast.show"
+      class="app-toast"
+      :class="{
+        'border-emerald-200': toast.kind === 'success',
+        'border-red-200': toast.kind === 'error'
+      }"
+      role="status"
+      aria-live="polite"
+    >
+      <p class="font-semibold text-slate-950">{{ toast.title }}</p>
+      <p v-if="toast.message" class="mt-1 text-sm text-slate-600">{{ toast.message }}</p>
+    </div>
   </main>
 </template>
