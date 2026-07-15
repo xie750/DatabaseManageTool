@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { DatabaseZap, PlugZap } from 'lucide-vue-next';
+import { DataAnalysis, Link, Lock, Monitor, Promotion } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
 import { createConnection, testConnection } from '../api/connection';
 import { setConnection } from '../stores/connectionStore';
 import type { ConnectionRequest } from '../types/connection';
 
 const router = useRouter();
 const loading = ref(false);
-const message = ref('');
+const lastStatus = ref<'idle' | 'success' | 'error'>('idle');
 const form = reactive<ConnectionRequest>({
   dbType: 'MYSQL',
   host: '127.0.0.1',
@@ -19,12 +20,14 @@ const form = reactive<ConnectionRequest>({
 
 async function runTest() {
   loading.value = true;
-  message.value = '';
+  lastStatus.value = 'idle';
   try {
     await testConnection(form);
-    message.value = '连接测试成功';
+    lastStatus.value = 'success';
+    ElMessage.success('连接测试成功');
   } catch (error) {
-    message.value = (error as Error).message;
+    lastStatus.value = 'error';
+    ElMessage.error((error as Error).message);
   } finally {
     loading.value = false;
   }
@@ -32,13 +35,15 @@ async function runTest() {
 
 async function connect() {
   loading.value = true;
-  message.value = '';
+  lastStatus.value = 'idle';
   try {
     const connection = await createConnection(form);
     setConnection(connection);
+    ElMessage.success('连接成功，正在进入工作台');
     await router.push('/workspace');
   } catch (error) {
-    message.value = (error as Error).message;
+    lastStatus.value = 'error';
+    ElMessage.error((error as Error).message);
   } finally {
     loading.value = false;
   }
@@ -46,44 +51,67 @@ async function connect() {
 </script>
 
 <template>
-  <main class="connection-page">
-    <form class="connection-form" @submit.prevent="connect">
-      <div class="brand-line">
-        <DatabaseZap :size="32" />
-        <h1>Web MySQL</h1>
+  <main class="login-shell">
+    <section class="login-intro">
+      <div class="product-mark">
+        <el-icon><DataAnalysis /></el-icon>
+        <span>Web MySQL Console</span>
       </div>
-      <label>
-        数据库类型
-        <select v-model="form.dbType">
-          <option value="MYSQL">MYSQL</option>
-        </select>
-      </label>
-      <div class="two-fields">
-        <label>
-          Host
-          <input v-model.trim="form.host" required />
-        </label>
-        <label>
-          Port
-          <input v-model.number="form.port" type="number" required min="1" />
-        </label>
+      <h1>数据库可视化管理工作台</h1>
+      <p>动态连接 MySQL 实例，集中管理数据库、数据表结构和表数据 CRUD 操作。</p>
+      <div class="intro-grid">
+        <div>
+          <el-icon><Monitor /></el-icon>
+          <strong>实例级管理</strong>
+          <span>连接后浏览全部业务库和表结构。</span>
+        </div>
+        <div>
+          <el-icon><Lock /></el-icon>
+          <strong>安全校验</strong>
+          <span>高危操作二次确认，动态标识符白名单过滤。</span>
+        </div>
       </div>
-      <label>
-        Username
-        <input v-model.trim="form.username" required />
-      </label>
-      <label>
-        Password
-        <input v-model="form.password" type="password" />
-      </label>
-      <div class="form-actions">
-        <button type="button" :disabled="loading" @click="runTest">
-          <PlugZap :size="16" />
-          测试连接
-        </button>
-        <button class="primary" type="submit" :disabled="loading">进入工作台</button>
+    </section>
+
+    <section class="login-panel">
+      <div class="panel-titleline">
+        <div>
+          <h2>连接 MySQL</h2>
+          <span>填写服务器连接参数</span>
+        </div>
+        <el-tag v-if="lastStatus === 'success'" type="success" effect="light">已通过测试</el-tag>
+        <el-tag v-else-if="lastStatus === 'error'" type="danger" effect="light">连接异常</el-tag>
       </div>
-      <p v-if="message" class="notice">{{ message }}</p>
-    </form>
+
+      <el-form label-position="top" size="large" @submit.prevent>
+        <el-form-item label="数据库类型">
+          <el-select v-model="form.dbType">
+            <el-option label="MySQL" value="MYSQL" />
+          </el-select>
+        </el-form-item>
+
+        <div class="form-grid">
+          <el-form-item label="Host">
+            <el-input v-model.trim="form.host" placeholder="127.0.0.1" />
+          </el-form-item>
+          <el-form-item label="Port">
+            <el-input-number v-model="form.port" :min="1" :max="65535" controls-position="right" />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="Username">
+          <el-input v-model.trim="form.username" autocomplete="username" placeholder="root" />
+        </el-form-item>
+
+        <el-form-item label="Password">
+          <el-input v-model="form.password" type="password" show-password autocomplete="current-password" />
+        </el-form-item>
+
+        <div class="login-actions">
+          <el-button :icon="Link" :loading="loading" @click="runTest">测试连接</el-button>
+          <el-button type="primary" :icon="Promotion" :loading="loading" @click="connect">进入工作台</el-button>
+        </div>
+      </el-form>
+    </section>
   </main>
 </template>

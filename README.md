@@ -12,6 +12,23 @@
 - SQL 标识符白名单校验、字段类型白名单、字符集/排序规则白名单。
 - `Controller -> Service -> DbAdapter -> Mapper -> MySQL` 调用结构。
 - MySQL Adapter/Dialect 与 `DbFeature` 预留多数据库扩展点。
+- 前端使用 Vue 3 + Element Plus 构建管理台界面。
+
+## MCP 辅助工具
+
+已在本机 Python 环境安装：
+
+```text
+mysql-mcp-server==0.4.2
+```
+
+命令入口：
+
+```text
+D:\Python\Scripts\mysql_mcp_server.exe
+```
+
+启用到 Codex MCP 配置前，需要先确认 MySQL 连接信息，并建议创建低权限专用账号。
 
 ## 后端启动
 

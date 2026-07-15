@@ -15,7 +15,13 @@ request.interceptors.response.use(
     return response;
   },
   (error: AxiosError<ApiResponse<unknown>>) => {
-    const message = error.response?.data?.message || error.message || '网络异常';
+    const data = error.response?.data;
+    const status = error.response?.status;
+    const message = data && typeof data === 'object' && 'message' in data
+      ? String(data.message)
+      : status === 500
+        ? '后端服务不可用，请确认 Spring Boot 已在 8080 端口启动'
+        : error.message || '网络异常';
     return Promise.reject(new Error(message));
   }
 );
