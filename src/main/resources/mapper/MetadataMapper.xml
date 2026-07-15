@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.MetadataMapper">
+    <select id="findPrimaryKey" resultType="string">
+        SELECT COLUMN_NAME
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = #{databaseName}
+          AND TABLE_NAME = #{tableName}
+          AND COLUMN_KEY = 'PRI'
+        ORDER BY ORDINAL_POSITION
+        LIMIT 1
+    </select>
+
+    <select id="findTableComment" resultType="string">
+        SELECT TABLE_COMMENT
+        FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = #{databaseName}
+          AND TABLE_NAME = #{tableName}
+          AND TABLE_TYPE = 'BASE TABLE'
+        LIMIT 1
+    </select>
+</mapper>

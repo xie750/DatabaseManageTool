@@ -1,0 +1,92 @@
+# Build outputs
+target/
+out/
+build/
+dist/
+*.class
+*.jar
+*.war
+*.ear
+*.nar
+*.log
+*.tmp
+*.temp
+*.pid
+*.seed
+*.tsbuildinfo
+
+# Frontend dependencies and build cache
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.cache/
+frontend/coverage/
+frontend/.eslintcache
+.npm/
+.pnpm-store/
+
+# IDE and editor files
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.project
+.classpath
+.settings/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local environment and sensitive configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+*.local.*
+application-local.yml
+application-local.yaml
+application-local.properties
+application-dev.yml
+application-dev.yaml
+application-dev.properties
+src/main/resources/application-local.yml
+src/main/resources/application-local.yaml
+src/main/resources/application-local.properties
+src/main/resources/application-dev.yml
+src/main/resources/application-dev.yaml
+src/main/resources/application-dev.properties
+
+# Secrets, certificates, and private keys
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+
+# Local database files, dumps, and backups
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+*.sql.zip
+*.bak
+*.backup
+backup/
+backups/
+dumps/
+
+# Runtime logs and generated files
+logs/
+*.log.*

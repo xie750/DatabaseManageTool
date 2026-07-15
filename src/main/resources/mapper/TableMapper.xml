@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.TableMapper">
+    <select id="listTables" resultType="com.example.webmysql.vo.TableVO">
+        SELECT
+            TABLE_NAME AS name,
+            TABLE_COMMENT AS comment,
+            TABLE_ROWS AS rowsCount,
+            DATE_FORMAT(CREATE_TIME, '%Y-%m-%d %H:%i:%s') AS createTime,
+            DATE_FORMAT(UPDATE_TIME, '%Y-%m-%d %H:%i:%s') AS updateTime
+        FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = #{databaseName}
+          AND TABLE_TYPE = 'BASE TABLE'
+        ORDER BY TABLE_NAME
+    </select>
+
+    <select id="listColumns" resultType="com.example.webmysql.vo.ColumnVO">
+        SELECT
+            COLUMN_NAME AS name,
+            DATA_TYPE AS dataType,
+            COLUMN_TYPE AS columnType,
+            CASE WHEN COLUMN_KEY = 'PRI' THEN TRUE ELSE FALSE END AS primaryKey,
+            CASE WHEN EXTRA LIKE '%auto_increment%' THEN TRUE ELSE FALSE END AS autoIncrement,
+            CASE WHEN IS_NULLABLE = 'YES' THEN TRUE ELSE FALSE END AS nullable,
+            COLUMN_DEFAULT AS defaultValue,
+            COLUMN_COMMENT AS comment
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = #{databaseName}
+          AND TABLE_NAME = #{tableName}
+        ORDER BY ORDINAL_POSITION
+    </select>
+
+    <update id="createTable">
+        CREATE TABLE ${fullTableName} (
+            ${columnsSql}
+        )
+        ENGINE = InnoDB
+        DEFAULT CHARSET = utf8mb4
+        COMMENT = #{comment}
+    </update>
+
+    <update id="renameTable">
+        RENAME TABLE ${oldFullTableName} TO ${newFullTableName}
+    </update>
+
+    <update id="alterTableComment">
+        ALTER TABLE ${fullTableName}
+        COMMENT = #{comment}
+    </update>
+
+    <update id="dropTable">
+        DROP TABLE ${fullTableName}
+    </update>
+</mapper>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.DatabaseMapper">
+    <select id="listDatabases" resultType="com.example.webmysql.vo.DatabaseVO">
+        SELECT
+            SCHEMA_NAME AS name,
+            DEFAULT_CHARACTER_SET_NAME AS charsetName,
+            DEFAULT_COLLATION_NAME AS collationName
+        FROM information_schema.SCHEMATA
+        WHERE SCHEMA_NAME NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+        ORDER BY SCHEMA_NAME
+    </select>
+
+    <update id="createDatabase">
+        CREATE DATABASE ${databaseName}
+        DEFAULT CHARACTER SET #{charset}
+        COLLATE #{collation}
+    </update>
+
+    <update id="alterDatabase">
+        ALTER DATABASE ${databaseName}
+        DEFAULT CHARACTER SET #{charset}
+        COLLATE #{collation}
+    </update>
+
+    <update id="dropDatabase">
+        DROP DATABASE ${databaseName}
+    </update>
+</mapper>

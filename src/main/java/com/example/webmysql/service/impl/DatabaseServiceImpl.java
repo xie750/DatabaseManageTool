@@ -1,0 +1,69 @@
+package com.example.webmysql.service.impl;
+
+import com.example.webmysql.common.BizException;
+import com.example.webmysql.db.ConnectionContext;
+import com.example.webmysql.db.ConnectionRegistry;
+import com.example.webmysql.dto.database.CreateDatabaseRequest;
+import com.example.webmysql.dto.database.UpdateDatabaseRequest;
+import com.example.webmysql.security.MysqlCharsetValidator;
+import com.example.webmysql.security.SqlIdentifierValidator;
+import com.example.webmysql.service.DatabaseService;
+import com.example.webmysql.vo.DatabaseVO;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Set;
+
+@Service
+public class DatabaseServiceImpl implements DatabaseService {
+    private static final Set<String> SYSTEM_SCHEMAS = Set.of("information_schema", "mysql", "performance_schema", "sys");
+    private final ConnectionRegistry registry;
+
+    public DatabaseServiceImpl(ConnectionRegistry registry) {
+        this.registry = registry;
+    }
+
+    @Override
+    public List<DatabaseVO> listDatabases(String connectionId) {
+        ConnectionContext context = registry.require(connectionId);
+        return context.getAdapter().listDatabases(context);
+    }
+
+    @Override
+    public void createDatabase(String connectionId, CreateDatabaseRequest request) {
+        ConnectionContext context = registry.require(connectionId);
+        SqlIdentifierValidator.validate(request.getDatabaseName(), "数据库名");
+        MysqlCharsetValidator.validate(request.getCharset(), request.getCollation());
+        context.getAdapter().createDatabase(context, request.getDatabaseName(), request.getCharset(), request.getCollation());
+    }
+
+    @Override
+    public void updateDatabase(String connectionId, String databaseName, UpdateDatabaseRequest request) {
+        requireConfirm(request.getConfirm());
+        ConnectionContext context = registry.require(connectionId);
+        validateSchemaForWrite(databaseName);
+        MysqlCharsetValidator.validate(request.getCharset(), request.getCollation());
+        context.getAdapter().updateDatabase(context, databaseName, request.getCharset(), request.getCollation());
+    }
+
+    @Override
+    public void dropDatabase(String connectionId, String databaseName, boolean confirm) {
+        requireConfirm(confirm);
+        ConnectionContext context = registry.require(connectionId);
+        validateSchemaForWrite(databaseName);
+        context.getAdapter().dropDatabase(context, databaseName);
+    }
+
+    private void validateSchemaForWrite(String databaseName) {
+        SqlIdentifierValidator.validate(databaseName, "数据库名");
+        if (SYSTEM_SCHEMAS.contains(databaseName)) {
+            throw new BizException("禁止操作系统库");
+        }
+    }
+
+    private void requireConfirm(Boolean confirm) {
+        if (!Boolean.TRUE.equals(confirm)) {
+            throw new BizException("请确认后再执行该操作");
+        }
+    }
+}
