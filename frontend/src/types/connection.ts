@@ -1,5 +1,5 @@
 export interface ConnectionRequest {
-  dbType: 'MYSQL';
+  dbType: 'MYSQL' | 'SQL_SERVER';
   host: string;
   port: number;
   username: string;
@@ -8,7 +8,10 @@ export interface ConnectionRequest {
 
 export interface ConnectionVO {
   connectionId: string;
+  connectionKey: string;
+  dbType: 'MYSQL' | 'SQL_SERVER';
   host: string;
   port: number;
   username: string;
+  supportedFeatures: string[];
 }

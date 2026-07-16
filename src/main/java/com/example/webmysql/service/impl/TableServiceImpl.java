@@ -3,12 +3,12 @@ package com.example.webmysql.service.impl;
 import com.example.webmysql.common.BizException;
 import com.example.webmysql.db.ConnectionContext;
 import com.example.webmysql.db.ConnectionRegistry;
+import com.example.webmysql.db.DbFeature;
 import com.example.webmysql.dto.table.ColumnDefinition;
 import com.example.webmysql.dto.table.CreateTableRequest;
 import com.example.webmysql.dto.table.TableOperation;
 import com.example.webmysql.dto.table.TableOperationType;
 import com.example.webmysql.dto.table.UpdateTableRequest;
-import com.example.webmysql.security.MysqlTypeValidator;
 import com.example.webmysql.security.SqlIdentifierValidator;
 import com.example.webmysql.service.TableService;
 import com.example.webmysql.vo.ColumnVO;
@@ -31,6 +31,7 @@ public class TableServiceImpl implements TableService {
     @Override
     public List<TableVO> listTables(String connectionId, String databaseName) {
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context, DbFeature.TABLE_LIST);
         SqlIdentifierValidator.validate(databaseName, "数据库名");
         return context.getAdapter().listTables(context, databaseName);
     }
@@ -38,6 +39,7 @@ public class TableServiceImpl implements TableService {
     @Override
     public TableDetailVO getTable(String connectionId, String databaseName, String tableName) {
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context, DbFeature.TABLE_LIST);
         validateSchemaAndTable(databaseName, tableName);
         List<ColumnVO> columns = context.getAdapter().listColumns(context, databaseName, tableName);
         TableDetailVO vo = new TableDetailVO();
@@ -50,6 +52,7 @@ public class TableServiceImpl implements TableService {
     @Override
     public void createTable(String connectionId, String databaseName, CreateTableRequest request) {
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context, DbFeature.TABLE_CREATE);
         SqlIdentifierValidator.validate(databaseName, "数据库名");
         SqlIdentifierValidator.validate(request.getTableName(), "表名");
         validateColumns(request.getColumns());
@@ -60,6 +63,7 @@ public class TableServiceImpl implements TableService {
     public void updateTable(String connectionId, String databaseName, String tableName, UpdateTableRequest request) {
         requireConfirm(request.getConfirm());
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context, DbFeature.TABLE_ALTER);
         validateSchemaAndTable(databaseName, tableName);
 
         if (request.getOperations() == null || request.getOperations().isEmpty()) {
@@ -121,6 +125,7 @@ public class TableServiceImpl implements TableService {
     public void dropTable(String connectionId, String databaseName, String tableName, boolean confirm) {
         requireConfirm(confirm);
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context, DbFeature.TABLE_DROP);
         validateSchemaAndTable(databaseName, tableName);
         context.getAdapter().dropTable(context, databaseName, tableName);
     }
@@ -140,13 +145,18 @@ public class TableServiceImpl implements TableService {
             if (!names.add(column.getName())) {
                 throw new BizException("字段名重复：" + column.getName());
             }
-            MysqlTypeValidator.validate(column);
         }
     }
 
     private void requireConfirm(Boolean confirm) {
         if (!Boolean.TRUE.equals(confirm)) {
             throw new BizException("请确认后再执行该操作");
+        }
+    }
+
+    private void requireFeature(ConnectionContext context, DbFeature feature) {
+        if (context.getSupportedFeatures() == null || !context.getSupportedFeatures().contains(feature)) {
+            throw new BizException("当前数据库不支持该能力：" + feature.name());
         }
     }
 }

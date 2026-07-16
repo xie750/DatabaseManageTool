@@ -2,6 +2,7 @@ package com.example.webmysql.controller;
 
 import com.example.webmysql.common.ApiResponse;
 import com.example.webmysql.dto.database.CreateDatabaseRequest;
+import com.example.webmysql.dto.database.CreateFunctionRequest;
 import com.example.webmysql.dto.database.UpdateDatabaseRequest;
 import com.example.webmysql.service.DatabaseExportFile;
 import com.example.webmysql.service.DatabaseExportService;
@@ -91,6 +92,23 @@ public class DatabaseController {
     public ApiResponse<List<Map<String, Object>>> functions(@PathVariable String connectionId,
                                                              @PathVariable String databaseName) {
         return ApiResponse.ok("查询成功", databaseService.listFunctions(connectionId, databaseName));
+    }
+
+    @PostMapping("/{databaseName}/functions")
+    public ApiResponse<Void> createFunction(@PathVariable String connectionId,
+                                            @PathVariable String databaseName,
+                                            @RequestBody CreateFunctionRequest request) {
+        databaseService.createFunction(connectionId, databaseName, request);
+        return ApiResponse.ok("函数保存成功", null);
+    }
+
+    @DeleteMapping("/{databaseName}/functions/{functionName}")
+    public ApiResponse<Void> dropFunction(@PathVariable String connectionId,
+                                          @PathVariable String databaseName,
+                                          @PathVariable String functionName,
+                                          @RequestParam(defaultValue = "false") boolean confirm) {
+        databaseService.dropFunction(connectionId, databaseName, functionName, confirm);
+        return ApiResponse.ok(null);
     }
 
     @GetMapping("/{databaseName}/triggers")

@@ -4,6 +4,7 @@ import type { TableDetailVO, TableVO } from '../types/table';
 import type { PageResult } from '../types/common';
 import type { RowData } from '../types/data';
 import type { ViewVO } from '../types/view';
+import type { SavedQueryVO } from '../types/sql';
 
 export const schemaStore = reactive<{
   databases: DatabaseVO[];
@@ -17,6 +18,7 @@ export const schemaStore = reactive<{
   functions: Record<string, unknown>[];
   triggers: Record<string, unknown>[];
   events: Record<string, unknown>[];
+  savedQueries: SavedQueryVO[];
 }>({
   databases: [],
   tables: [],
@@ -28,13 +30,15 @@ export const schemaStore = reactive<{
   procedures: [],
   functions: [],
   triggers: [],
-  events: []
+  events: [],
+  savedQueries: []
 });
 
 export const folderState = reactive<Record<string, {
   tables: boolean;
   views: boolean;
   functions: boolean;
+  queries: boolean;
 }>>({});
 
 export function selectDatabase(databaseName: string) {
@@ -47,6 +51,7 @@ export function selectDatabase(databaseName: string) {
   schemaStore.functions = [];
   schemaStore.triggers = [];
   schemaStore.events = [];
+  schemaStore.savedQueries = [];
 }
 
 export function selectTable(tableName: string) {

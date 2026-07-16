@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.sqlserver.SqlServerViewMapper">
+    <select id="listViews" resultType="com.example.webmysql.vo.ViewVO">
+        SELECT
+            v.name AS name,
+            m.definition AS definition,
+            CAST(ep.value AS NVARCHAR(4000)) AS comment,
+            NULL AS characterSetName,
+            NULL AS collationName
+        FROM ${databaseName}.sys.views v
+        INNER JOIN ${databaseName}.sys.schemas s ON s.schema_id = v.schema_id
+        LEFT JOIN ${databaseName}.sys.sql_modules m ON m.object_id = v.object_id
+        LEFT JOIN ${databaseName}.sys.extended_properties ep
+            ON ep.major_id = v.object_id
+           AND ep.minor_id = 0
+           AND ep.name = 'MS_Description'
+        WHERE s.name = 'dbo'
+        ORDER BY v.name
+    </select>
+
+    <update id="createView">
+        CREATE VIEW ${fullTableName} AS ${viewDefinition}
+    </update>
+
+    <update id="dropView">
+        DROP VIEW ${fullTableName}
+    </update>
+</mapper>

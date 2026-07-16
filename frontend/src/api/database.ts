@@ -59,6 +59,19 @@ export function listFunctions(connectionId: string, databaseName: string) {
   return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/functions`));
 }
 
+export interface CreateFunctionRequest {
+  functionName: string;
+  functionDefinition: string;
+}
+
+export function createFunction(connectionId: string, databaseName: string, data: CreateFunctionRequest) {
+  return unwrap<void>(request.post(`/connections/${connectionId}/databases/${databaseName}/functions`, data));
+}
+
+export function dropFunction(connectionId: string, databaseName: string, functionName: string) {
+  return unwrap<void>(request.delete(`/connections/${connectionId}/databases/${databaseName}/functions/${functionName}`, { params: { confirm: true } }));
+}
+
 export function listTriggers(connectionId: string, databaseName: string) {
   return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/triggers`));
 }

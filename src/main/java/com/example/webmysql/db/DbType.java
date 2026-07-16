@@ -19,7 +19,7 @@ public enum DbType {
         } catch (IllegalArgumentException ex) {
             throw new BizException("当前数据库类型暂未支持");
         }
-        if (type != MYSQL) {
+        if (type != MYSQL && type != SQL_SERVER) {
             throw new BizException("当前数据库类型暂未支持");
         }
         return type;

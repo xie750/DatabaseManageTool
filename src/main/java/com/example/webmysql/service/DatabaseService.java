@@ -1,6 +1,7 @@
 package com.example.webmysql.service;
 
 import com.example.webmysql.dto.database.CreateDatabaseRequest;
+import com.example.webmysql.dto.database.CreateFunctionRequest;
 import com.example.webmysql.dto.database.UpdateDatabaseRequest;
 import com.example.webmysql.vo.DatabaseVO;
 
@@ -19,6 +20,10 @@ public interface DatabaseService {
     List<Map<String, Object>> listProcedures(String connectionId, String databaseName);
 
     List<Map<String, Object>> listFunctions(String connectionId, String databaseName);
+
+    void createFunction(String connectionId, String databaseName, CreateFunctionRequest request);
+
+    void dropFunction(String connectionId, String databaseName, String functionName, boolean confirm);
 
     List<Map<String, Object>> listTriggers(String connectionId, String databaseName);
 

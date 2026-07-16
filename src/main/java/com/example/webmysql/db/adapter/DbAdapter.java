@@ -78,6 +78,10 @@ public interface DbAdapter {
 
     List<java.util.Map<String, Object>> listFunctions(ConnectionContext context, String schemaName);
 
+    void createFunction(ConnectionContext context, String schemaName, String functionName, String functionDefinition);
+
+    void dropFunction(ConnectionContext context, String schemaName, String functionName, boolean confirm);
+
     List<java.util.Map<String, Object>> listTriggers(ConnectionContext context, String schemaName);
 
     List<java.util.Map<String, Object>> listEvents(ConnectionContext context, String schemaName);

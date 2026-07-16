@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.sqlserver.SqlServerTableMapper">
+    <select id="listTables" resultType="com.example.webmysql.vo.TableVO">
+        SELECT
+            t.name AS name,
+            CAST(ep.value AS NVARCHAR(4000)) AS comment,
+            SUM(p.rows) AS rowsCount,
+            CONVERT(VARCHAR(19), t.create_date, 120) AS createTime,
+            CONVERT(VARCHAR(19), t.modify_date, 120) AS updateTime
+        FROM ${databaseName}.sys.tables t
+        INNER JOIN ${databaseName}.sys.schemas s ON s.schema_id = t.schema_id
+        LEFT JOIN ${databaseName}.sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1)
+        LEFT JOIN ${databaseName}.sys.extended_properties ep
+            ON ep.major_id = t.object_id
+           AND ep.minor_id = 0
+           AND ep.name = 'MS_Description'
+        WHERE s.name = 'dbo'
+        GROUP BY t.name, ep.value, t.create_date, t.modify_date
+        ORDER BY t.name
+    </select>
+
+    <select id="listColumns" resultType="com.example.webmysql.vo.ColumnVO">
+        SELECT
+            c.name AS name,
+            typ.name AS dataType,
+            CASE
+                WHEN typ.name IN ('nvarchar', 'nchar') AND c.max_length > 0 THEN typ.name + '(' + CAST(c.max_length / 2 AS VARCHAR(20)) + ')'
+                WHEN typ.name IN ('varchar', 'char') AND c.max_length > 0 THEN typ.name + '(' + CAST(c.max_length AS VARCHAR(20)) + ')'
+                WHEN typ.name IN ('decimal', 'numeric') THEN typ.name + '(' + CAST(c.precision AS VARCHAR(20)) + ',' + CAST(c.scale AS VARCHAR(20)) + ')'
+                ELSE typ.name
+            END AS columnType,
+            CASE WHEN pk.column_id IS NULL THEN CAST(0 AS BIT) ELSE CAST(1 AS BIT) END AS primaryKey,
+            c.is_identity AS autoIncrement,
+            c.is_nullable AS nullable,
+            dc.definition AS defaultValue,
+            CAST(ep.value AS NVARCHAR(4000)) AS comment
+        FROM ${databaseName}.sys.tables t
+        INNER JOIN ${databaseName}.sys.schemas s ON s.schema_id = t.schema_id
+        INNER JOIN ${databaseName}.sys.columns c ON c.object_id = t.object_id
+        INNER JOIN ${databaseName}.sys.types typ ON typ.user_type_id = c.user_type_id
+        LEFT JOIN ${databaseName}.sys.default_constraints dc ON dc.object_id = c.default_object_id
+        LEFT JOIN ${databaseName}.sys.extended_properties ep
+            ON ep.major_id = c.object_id
+           AND ep.minor_id = c.column_id
+           AND ep.name = 'MS_Description'
+        LEFT JOIN (
+            SELECT ic.object_id, ic.column_id
+            FROM ${databaseName}.sys.indexes i
+            INNER JOIN ${databaseName}.sys.index_columns ic
+                ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            WHERE i.is_primary_key = 1
+        ) pk ON pk.object_id = c.object_id AND pk.column_id = c.column_id
+        WHERE s.name = 'dbo'
+          AND t.name = #{tableName}
+        ORDER BY c.column_id
+    </select>
+
+    <update id="createTable">
+        CREATE TABLE ${fullTableName} (
+            ${columnsSql}
+        )
+    </update>
+
+    <update id="renameTable">
+        EXEC sp_rename ${oldFullTableName}, ${newTableName}
+    </update>
+
+    <update id="dropTable">
+        DROP TABLE ${fullTableName}
+    </update>
+
+    <update id="addColumn">
+        ALTER TABLE ${fullTableName}
+        ADD ${columnSql}
+    </update>
+
+    <update id="dropColumn">
+        ALTER TABLE ${fullTableName}
+        DROP COLUMN ${columnName}
+    </update>
+
+    <update id="modifyColumn">
+        ALTER TABLE ${fullTableName}
+        ALTER COLUMN ${columnSql}
+    </update>
+
+    <select id="findPrimaryKey" resultType="string">
+        SELECT TOP 1 c.name
+        FROM ${databaseName}.sys.tables t
+        INNER JOIN ${databaseName}.sys.schemas s ON s.schema_id = t.schema_id
+        INNER JOIN ${databaseName}.sys.indexes i ON i.object_id = t.object_id AND i.is_primary_key = 1
+        INNER JOIN ${databaseName}.sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+        INNER JOIN ${databaseName}.sys.columns c ON c.object_id = t.object_id AND c.column_id = ic.column_id
+        WHERE s.name = 'dbo'
+          AND t.name = #{tableName}
+        ORDER BY ic.key_ordinal
+    </select>
+
+    <select id="findTableComment" resultType="string">
+        SELECT TOP 1 CAST(ep.value AS NVARCHAR(4000))
+        FROM ${databaseName}.sys.tables t
+        INNER JOIN ${databaseName}.sys.schemas s ON s.schema_id = t.schema_id
+        LEFT JOIN ${databaseName}.sys.extended_properties ep
+            ON ep.major_id = t.object_id
+           AND ep.minor_id = 0
+           AND ep.name = 'MS_Description'
+        WHERE s.name = 'dbo'
+          AND t.name = #{tableName}
+    </select>
+</mapper>

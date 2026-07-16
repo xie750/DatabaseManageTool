@@ -3,6 +3,8 @@ package com.example.webmysql.service.impl;
 import com.example.webmysql.common.BizException;
 import com.example.webmysql.db.ConnectionContext;
 import com.example.webmysql.db.ConnectionRegistry;
+import com.example.webmysql.db.DbFeature;
+import com.example.webmysql.db.dialect.DbDialect;
 import com.example.webmysql.dto.sql.SqlExecuteRequest;
 import com.example.webmysql.dto.sql.SqlExecuteResponse;
 import com.example.webmysql.dto.sql.SqlResultColumn;
@@ -37,6 +39,9 @@ public class SqlServiceImpl implements SqlService {
     @Override
     public SqlExecuteResponse execute(String connectionId, SqlExecuteRequest request) {
         ConnectionContext context = registry.require(connectionId);
+        if (context.getSupportedFeatures() == null || !context.getSupportedFeatures().contains(DbFeature.SQL_CONSOLE)) {
+            throw new BizException("当前数据库不支持该能力：" + DbFeature.SQL_CONSOLE.name());
+        }
         String sql = request.getSql();
         if (sql == null || sql.isBlank()) {
             throw new BizException("SQL 语句不能为空");
@@ -61,6 +66,7 @@ public class SqlServiceImpl implements SqlService {
         response.setPageSize(pageSize);
 
         DataSource dataSource = context.getDataSource();
+        DbDialect dialect = context.getAdapter().dialect();
         try (Connection conn = dataSource.getConnection()) {
             conn.setNetworkTimeout(
                     java.util.concurrent.Executors.newSingleThreadExecutor(),
@@ -69,20 +75,18 @@ public class SqlServiceImpl implements SqlService {
 
             if (databaseName != null && !databaseName.isBlank()) {
                 try (Statement stmt = conn.createStatement()) {
-                    stmt.execute("USE " + context.getAdapter().dialect().quoteIdentifier(databaseName));
+                    stmt.execute(dialect.useDatabaseSql(databaseName));
                 }
             }
 
-            String upperSql = sql.trim().toUpperCase();
+            String upperSql = sql.trim().toUpperCase(Locale.ROOT);
 
-            if (!upperSql.startsWith("SELECT") && !upperSql.startsWith("SHOW")
-                    && !upperSql.startsWith("DESCRIBE") && !upperSql.startsWith("DESC")
-                    && !upperSql.startsWith("EXPLAIN")) {
+            if (!dialect.isQuerySqlAllowed(upperSql)) {
                 throw new BizException("仅允许执行查询类 SQL");
             }
 
-            if (upperSql.startsWith("SELECT")) {
-                executeSelect(conn, sql, pageSize, response);
+            if (upperSql.startsWith("SELECT") || upperSql.startsWith("WITH")) {
+                executeSelect(conn, sql, pageSize, response, dialect);
             } else {
                 executeShowOrDescribe(conn, sql, response);
             }
@@ -110,7 +114,7 @@ public class SqlServiceImpl implements SqlService {
     }
 
     private void executeSelect(Connection conn, String sql, int pageSize,
-                               SqlExecuteResponse response) throws SQLException {
+                               SqlExecuteResponse response, DbDialect dialect) throws SQLException {
         String countSql = buildCountSql(sql);
         long totalRows;
         try (Statement stmt = conn.createStatement();
@@ -119,7 +123,7 @@ public class SqlServiceImpl implements SqlService {
             totalRows = rs.getLong(1);
         }
 
-        String pagedSql = buildPagedSql(sql, 1, SqlValidator.getMaxResultRows());
+        String pagedSql = dialect.buildPagedSql(sql, 1, SqlValidator.getMaxResultRows());
 
         try (Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(pagedSql)) {
@@ -219,21 +223,6 @@ public class SqlServiceImpl implements SqlService {
         }
 
         return "SELECT COUNT(1) FROM (" + trimmed + ") AS __count_tbl";
-    }
-
-    private String buildPagedSql(String originalSql, int page, int pageSize) {
-        String trimmed = originalSql.trim();
-        if (trimmed.endsWith(";")) {
-            trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
-        }
-
-        String upper = trimmed.toUpperCase();
-        if (upper.contains(" LIMIT ")) {
-            trimmed = trimmed.replaceAll("(?i)\\s+LIMIT\\s+\\d+(\\s+OFFSET\\s+\\d+)?\\s*$", "");
-        }
-
-        int offset = (page - 1) * pageSize;
-        return trimmed + " LIMIT " + pageSize + " OFFSET " + offset;
     }
 
     private void saveHistoryAsync(String connectionId, String sql, SqlExecuteResponse response) {

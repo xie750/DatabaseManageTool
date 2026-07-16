@@ -55,7 +55,7 @@ onMounted(() => {
   });
 
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-    const sql = editor!.getValue().trim();
+    const sql = getExecutableSql();
     if (sql) {
       emit('execute', sql);
     }
@@ -66,6 +66,23 @@ watch(() => props.modelValue, (newVal) => {
   if (editor && newVal !== editor.getValue()) {
     editor.setValue(newVal);
   }
+});
+
+function getSelectedSql() {
+  if (!editor) return '';
+  const selection = editor.getSelection();
+  const model = editor.getModel();
+  if (!selection || !model || selection.isEmpty()) return '';
+  return model.getValueInRange(selection).trim();
+}
+
+function getExecutableSql() {
+  const selectedSql = getSelectedSql();
+  return selectedSql || editor?.getValue().trim() || '';
+}
+
+defineExpose({
+  getExecutableSql
 });
 </script>
 

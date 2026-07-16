@@ -50,9 +50,11 @@ public class ConnectionServiceImpl implements ConnectionService {
         try (Connection ignored = dataSource.getConnection()) {
             DbAdapter adapter = adapterFactory.get(dbType);
             String connectionId = "c_" + UUID.randomUUID().toString().replace("-", "");
+            String connectionKey = buildConnectionKey(dbType, request);
 
             ConnectionContext context = new ConnectionContext();
             context.setConnectionId(connectionId);
+            context.setConnectionKey(connectionKey);
             context.setDbType(dbType);
             context.setDataSource(dataSource);
             context.setSqlSessionFactory(sqlSessionFactoryBuilder.build(dataSource));
@@ -62,9 +64,12 @@ public class ConnectionServiceImpl implements ConnectionService {
 
             ConnectionVO vo = new ConnectionVO();
             vo.setConnectionId(connectionId);
+            vo.setConnectionKey(connectionKey);
+            vo.setDbType(dbType);
             vo.setHost(request.getHost());
             vo.setPort(request.getPort());
             vo.setUsername(request.getUsername());
+            vo.setSupportedFeatures(adapter.supportedFeatures());
             return vo;
         } catch (Exception ex) {
             dataSource.close();
@@ -92,5 +97,17 @@ public class ConnectionServiceImpl implements ConnectionService {
         config.setIdleTimeout(60000);
         config.setPoolName("webmysql-" + UUID.randomUUID());
         return new HikariDataSource(config);
+    }
+
+    private String buildConnectionKey(DbType dbType, ConnectionRequest request) {
+        return String.join(":",
+                dbType.name().toLowerCase(),
+                normalize(request.getHost()),
+                String.valueOf(request.getPort()),
+                normalize(request.getUsername()));
+    }
+
+    private String normalize(String value) {
+        return value == null ? "" : value.trim().toLowerCase();
     }
 }

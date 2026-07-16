@@ -13,3 +13,7 @@ mybatis:
   mapper-locations: classpath*:mapper/*.xml
   configuration:
     map-underscore-to-camel-case: false
+
+webmysql:
+  system-db:
+    path: data/webmysql-system.db

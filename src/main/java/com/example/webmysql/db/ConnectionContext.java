@@ -8,6 +8,7 @@ import java.util.Set;
 
 public class ConnectionContext {
     private String connectionId;
+    private String connectionKey;
     private DbType dbType;
     private HikariDataSource dataSource;
     private SqlSessionFactory sqlSessionFactory;
@@ -20,6 +21,14 @@ public class ConnectionContext {
 
     public void setConnectionId(String connectionId) {
         this.connectionId = connectionId;
+    }
+
+    public String getConnectionKey() {
+        return connectionKey;
+    }
+
+    public void setConnectionKey(String connectionKey) {
+        this.connectionKey = connectionKey;
     }
 
     public DbType getDbType() {

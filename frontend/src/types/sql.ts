@@ -37,3 +37,17 @@ export interface SqlHistoryVO {
   success: boolean;
   error: string;
 }
+
+export interface SavedQueryVO {
+  id: number;
+  databaseName: string;
+  name: string;
+  sqlText: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveQueryRequest {
+  name: string;
+  sqlText: string;
+}

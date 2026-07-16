@@ -3,6 +3,7 @@ package com.example.webmysql.service.impl;
 import com.example.webmysql.common.BizException;
 import com.example.webmysql.db.ConnectionContext;
 import com.example.webmysql.db.ConnectionRegistry;
+import com.example.webmysql.db.DbFeature;
 import com.example.webmysql.dto.view.CreateViewRequest;
 import com.example.webmysql.security.SqlIdentifierValidator;
 import com.example.webmysql.service.ViewService;
@@ -24,6 +25,7 @@ public class ViewServiceImpl implements ViewService {
     @Override
     public List<ViewVO> listViews(String connectionId, String databaseName) {
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context);
         validateSchema(databaseName);
         return context.getAdapter().listViews(context, databaseName);
     }
@@ -31,6 +33,7 @@ public class ViewServiceImpl implements ViewService {
     @Override
     public void createView(String connectionId, String databaseName, CreateViewRequest request) {
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context);
         validateSchema(databaseName);
         SqlIdentifierValidator.validate(request.getViewName(), "视图名");
         if (request.getViewDefinition() == null || request.getViewDefinition().isBlank()) {
@@ -43,6 +46,7 @@ public class ViewServiceImpl implements ViewService {
     public void dropView(String connectionId, String databaseName, String viewName, boolean confirm) {
         requireConfirm(confirm);
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context);
         validateSchema(databaseName);
         SqlIdentifierValidator.validate(viewName, "视图名");
         context.getAdapter().dropView(context, databaseName, viewName, true);
@@ -58,6 +62,12 @@ public class ViewServiceImpl implements ViewService {
     private void requireConfirm(Boolean confirm) {
         if (!Boolean.TRUE.equals(confirm)) {
             throw new BizException("请确认后再执行该操作");
+        }
+    }
+
+    private void requireFeature(ConnectionContext context) {
+        if (context.getSupportedFeatures() == null || !context.getSupportedFeatures().contains(DbFeature.VIEW_MANAGE)) {
+            throw new BizException("当前数据库不支持该能力：" + DbFeature.VIEW_MANAGE.name());
         }
     }
 }

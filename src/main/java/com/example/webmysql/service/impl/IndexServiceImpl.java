@@ -3,6 +3,7 @@ package com.example.webmysql.service.impl;
 import com.example.webmysql.common.BizException;
 import com.example.webmysql.db.ConnectionContext;
 import com.example.webmysql.db.ConnectionRegistry;
+import com.example.webmysql.db.DbFeature;
 import com.example.webmysql.dto.index.CreateIndexRequest;
 import com.example.webmysql.security.SqlIdentifierValidator;
 import com.example.webmysql.service.IndexService;
@@ -24,6 +25,7 @@ public class IndexServiceImpl implements IndexService {
     @Override
     public List<IndexVO> listIndexes(String connectionId, String databaseName, String tableName) {
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context);
         validateSchema(databaseName);
         SqlIdentifierValidator.validate(tableName, "表名");
         return context.getAdapter().listIndexes(context, databaseName, tableName);
@@ -32,6 +34,7 @@ public class IndexServiceImpl implements IndexService {
     @Override
     public void createIndex(String connectionId, String databaseName, String tableName, CreateIndexRequest request) {
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context);
         validateSchema(databaseName);
         SqlIdentifierValidator.validate(tableName, "表名");
         SqlIdentifierValidator.validate(request.getIndexName(), "索引名");
@@ -49,6 +52,7 @@ public class IndexServiceImpl implements IndexService {
     public void dropIndex(String connectionId, String databaseName, String tableName, String indexName, boolean confirm) {
         requireConfirm(confirm);
         ConnectionContext context = registry.require(connectionId);
+        requireFeature(context);
         validateSchema(databaseName);
         SqlIdentifierValidator.validate(tableName, "表名");
         SqlIdentifierValidator.validate(indexName, "索引名");
@@ -65,6 +69,12 @@ public class IndexServiceImpl implements IndexService {
     private void requireConfirm(Boolean confirm) {
         if (!Boolean.TRUE.equals(confirm)) {
             throw new BizException("请确认后再执行该操作");
+        }
+    }
+
+    private void requireFeature(ConnectionContext context) {
+        if (context.getSupportedFeatures() == null || !context.getSupportedFeatures().contains(DbFeature.INDEX_MANAGE)) {
+            throw new BizException("当前数据库不支持该能力：" + DbFeature.INDEX_MANAGE.name());
         }
     }
 }

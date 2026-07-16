@@ -24,6 +24,7 @@ const sqlInput = ref('');
 const result = ref<SqlExecuteResponse | null>(null);
 const executing = ref(false);
 const showHistory = ref(!window.matchMedia('(max-width: 768px)').matches);
+const sqlEditorRef = ref<{ getExecutableSql: () => string } | null>(null);
 
 const connection = computed(() => connectionStore.connection);
 const currentDatabase = computed(() => schemaStore.currentDatabase);
@@ -32,15 +33,33 @@ const connectionLabel = computed(() => {
   return `${connection.value.host}:${connection.value.port}/${currentDatabase.value || '未选库'}`;
 });
 
-async function execute() {
+function failedSqlResult(message: string): SqlExecuteResponse {
+  return {
+    success: false,
+    error: message,
+    affectedRows: 0,
+    elapsedMs: 0,
+    columns: [],
+    rows: [],
+    totalRows: 0,
+    page: 1,
+    pageSize: 100
+  };
+}
+
+async function execute(sql?: string) {
   if (!connection.value) return;
+  const statement = (sql ?? sqlEditorRef.value?.getExecutableSql() ?? sqlInput.value).trim();
+  if (!statement) return;
   executing.value = true;
   try {
     const request: SqlExecuteRequest = {
-      sql: sqlInput.value,
+      sql: statement,
       databaseName: currentDatabase.value || undefined,
     };
     result.value = await executeSql(connection.value.connectionId, request);
+  } catch (error) {
+    result.value = failedSqlResult((error as Error).message || 'SQL 执行失败');
   } finally {
     executing.value = false;
   }
@@ -76,7 +95,7 @@ onMounted(() => {
           <PanelRightClose v-else :size="16" />
           历史
         </button>
-        <button class="ui-button ui-button-primary" type="button" @click="execute" :disabled="executing || !connection || !sqlInput.trim()">
+        <button class="ui-button ui-button-primary" type="button" @click="execute()" :disabled="executing || !connection || !sqlInput.trim()">
           <Play :size="16" />
           {{ executing ? '执行中...' : '执行 (Ctrl+Enter)' }}
         </button>
@@ -87,9 +106,10 @@ onMounted(() => {
       <section class="editor-section">
         <div class="editor-wrap">
           <SqlEditor
+            ref="sqlEditorRef"
             v-model="sqlInput"
             :connection-id="connection?.connectionId || ''"
-            @execute="(sql) => { sqlInput = sql; execute(); }"
+            @execute="execute"
           />
         </div>
         <SqlResultPanel :result="result" :loading="executing" />

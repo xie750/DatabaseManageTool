@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue';
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   Activity,
@@ -95,6 +95,10 @@ const form = reactive<ConnectionRequest>({
   password: ''
 });
 
+watch(() => form.dbType, (dbType) => {
+  form.port = dbType === 'SQL_SERVER' ? 1433 : 3306;
+});
+
 let toastTimer: number | undefined;
 
 function showToast(kind: ToastKind, title: string, message = '') {
@@ -151,14 +155,14 @@ async function connect() {
               <Database :size="22" />
             </div>
             <div class="min-w-0">
-              <p class="text-sm font-semibold text-teal-700">Web MySQL Console</p>
+              <p class="text-sm font-semibold text-teal-700">Web Database Console</p>
               <p class="truncate text-xs text-slate-500">Database administration workspace</p>
             </div>
           </div>
 
           <div class="mb-5 inline-flex w-full max-w-2xl self-start items-center gap-2 rounded-full border border-slate-200 bg-white/90 px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm">
             <Activity :size="14" />
-            面向开发和运维的轻量级 MySQL 工作台
+            面向开发和运维的轻量级数据库工作台
           </div>
 
           <h1 class="min-h-[156px] max-w-[18ch] text-4xl font-semibold leading-[1.12] text-slate-950 sm:text-[46px] xl:text-5xl">
@@ -206,7 +210,7 @@ async function connect() {
       <section class="ui-card min-w-0 p-5 sm:p-6">
         <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div class="min-w-0">
-            <h2 class="text-xl font-semibold text-slate-950">连接 MySQL</h2>
+            <h2 class="text-xl font-semibold text-slate-950">连接数据库</h2>
             <p class="mt-1 text-sm text-slate-500">填写服务端连接参数</p>
           </div>
           <span
@@ -229,6 +233,7 @@ async function connect() {
             <label class="ui-label" for="db-type">数据库类型</label>
             <select id="db-type" v-model="form.dbType" class="ui-select">
               <option value="MYSQL">MySQL</option>
+              <option value="SQL_SERVER">SQL Server</option>
             </select>
           </div>
 

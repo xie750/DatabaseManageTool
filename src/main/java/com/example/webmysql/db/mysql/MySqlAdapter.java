@@ -73,7 +73,8 @@ public class MySqlAdapter implements DbAdapter {
                 DbFeature.ROW_UPDATE,
                 DbFeature.ROW_DELETE,
                 DbFeature.VIEW_MANAGE,
-                DbFeature.INDEX_MANAGE
+                DbFeature.INDEX_MANAGE,
+                DbFeature.SQL_CONSOLE
         );
     }
 
@@ -338,6 +339,15 @@ public class MySqlAdapter implements DbAdapter {
         return results;
     }
 
+    private int jdbcUpdate(ConnectionContext context, String sql) {
+        try (Connection conn = context.getDataSource().getConnection();
+             Statement stmt = conn.createStatement()) {
+            return stmt.executeUpdate(sql);
+        } catch (SQLException ex) {
+            throw new BizException("数据库操作失败：" + ex.getMessage());
+        }
+    }
+
     // ─── 数据库对象浏览（只读展示） ──────────────
 
     @Override
@@ -370,6 +380,38 @@ public class MySqlAdapter implements DbAdapter {
             map.put("type", rs.getString("type"));
             return map;
         });
+    }
+
+    @Override
+    public void createFunction(ConnectionContext context, String schemaName, String functionName, String functionDefinition) {
+        String sql = normalizeCreateFunctionSql(functionDefinition);
+        String upperSql = sql.toUpperCase(java.util.Locale.ROOT);
+        if (!upperSql.startsWith("CREATE FUNCTION ")) {
+            throw new BizException("函数定义必须以 CREATE FUNCTION 开头");
+        }
+        jdbcUpdate(context, "DROP FUNCTION IF EXISTS " + dialect.fullTableName(schemaName, functionName));
+        jdbcUpdate(context, sql);
+    }
+
+    private String normalizeCreateFunctionSql(String functionDefinition) {
+        String sql = functionDefinition.trim()
+                .replaceAll("(?im)^\\s*DELIMITER\\s+\\S+\\s*$", "")
+                .trim()
+                .replaceFirst("(?is)^CREATE\\s+OR\\s+REPLACE\\s+FUNCTION\\s+", "CREATE FUNCTION ")
+                .trim();
+        sql = sql.replaceAll("(?s)\\s*(\\$\\$|//)\\s*$", "").trim();
+        if (sql.endsWith(";")) {
+            sql = sql.substring(0, sql.length() - 1).trim();
+        }
+        return sql;
+    }
+
+    @Override
+    public void dropFunction(ConnectionContext context, String schemaName, String functionName, boolean confirm) {
+        if (!confirm) {
+            throw new BizException("请确认后再执行该操作");
+        }
+        jdbcUpdate(context, "DROP FUNCTION " + dialect.fullTableName(schemaName, functionName));
     }
 
     @Override

@@ -4,7 +4,7 @@ import type { Component } from 'vue';
 import { ChevronRight } from 'lucide-vue-next';
 import { folderState } from '../../stores/schemaStore';
 
-type ObjectFolder = 'tables' | 'views' | 'functions';
+type ObjectFolder = 'tables' | 'views' | 'functions' | 'queries';
 
 const props = defineProps<{
   dbName: string;
@@ -29,7 +29,7 @@ const isOpen = computed({
   set: (val: boolean) => {
     if (!folderState[props.dbName]) {
       folderState[props.dbName] = {
-        tables: false, views: false, functions: false
+        tables: false, views: false, functions: false, queries: false
       };
     }
     folderState[props.dbName][props.folder] = val;
