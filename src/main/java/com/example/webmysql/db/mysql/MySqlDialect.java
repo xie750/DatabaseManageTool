@@ -15,6 +15,21 @@ import java.util.stream.Collectors;
 
 @Component
 public class MySqlDialect implements DbDialect {
+
+    // ─── 连接信息 ──────────────────────────────
+
+    @Override
+    public String driverClassName() {
+        return "com.mysql.cj.jdbc.Driver";
+    }
+
+    @Override
+    public String buildJdbcUrl(String host, int port) {
+        return "jdbc:mysql://" + host + ":" + port
+                + "/?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+                + "&useSSL=false&allowPublicKeyRetrieval=true";
+    }
+
     @Override
     public String quoteIdentifier(String name) {
         SqlIdentifierValidator.validate(name, "SQL 标识符");

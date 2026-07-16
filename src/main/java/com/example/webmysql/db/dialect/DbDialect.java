@@ -6,6 +6,14 @@ import java.util.List;
 import java.util.Map;
 
 public interface DbDialect {
+
+    // ─── 连接信息 ──────────────────────────────
+    String driverClassName();
+
+    String buildJdbcUrl(String host, int port);
+
+    // ─── 标识符处理 ────────────────────────────
+
     String quoteIdentifier(String name);
 
     String fullTableName(String schemaName, String tableName);

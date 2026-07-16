@@ -83,25 +83,25 @@ async function connect() {
 </script>
 
 <template>
-  <main class="min-h-dvh px-4 py-6 sm:px-6 lg:px-8">
-    <div class="mx-auto grid min-h-[calc(100dvh-48px)] max-w-7xl items-center gap-6 lg:grid-cols-[minmax(0,1fr)_460px]">
-      <section class="grid gap-8">
-        <div class="flex items-center gap-3">
+  <main class="min-h-dvh overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">
+    <div class="mx-auto grid min-h-[calc(100dvh-48px)] max-w-7xl items-center gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(420px,460px)]">
+      <section class="grid min-w-0 gap-8">
+        <div class="flex min-w-0 items-center gap-3">
           <div class="grid h-11 w-11 place-items-center rounded-lg border border-teal-200 bg-white text-teal-700 shadow-sm">
             <Database :size="22" />
           </div>
-          <div>
+          <div class="min-w-0">
             <p class="text-sm font-semibold text-teal-700">Web MySQL Console</p>
-            <p class="text-xs text-slate-500">Database administration workspace</p>
+            <p class="truncate text-xs text-slate-500">Database administration workspace</p>
           </div>
         </div>
 
-        <div class="max-w-3xl">
-          <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm">
+        <div class="max-w-3xl min-w-0">
+          <div class="mb-4 inline-flex max-w-full items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm">
             <Activity :size="14" />
             面向开发和运维的轻量级 MySQL 工作台
           </div>
-          <h1 class="text-4xl font-semibold tracking-normal text-slate-950 sm:text-5xl">
+          <h1 class="max-w-[20ch] text-3xl font-semibold leading-tight tracking-normal text-slate-950 sm:text-4xl xl:text-5xl">
             连接实例后，直接管理库、表结构和行数据。
           </h1>
           <p class="mt-5 max-w-2xl text-base leading-8 text-slate-600">
@@ -109,18 +109,18 @@ async function connect() {
           </p>
         </div>
 
-        <div class="grid max-w-3xl gap-3 sm:grid-cols-3">
-          <div class="ui-panel p-4">
+        <div class="grid max-w-3xl min-w-0 gap-3 md:grid-cols-3">
+          <div class="ui-panel min-w-0 p-4">
             <Server class="mb-3 text-teal-700" :size="21" />
             <h2 class="font-semibold text-slate-950">实例级浏览</h2>
             <p class="mt-2 text-sm leading-6 text-slate-500">连接后统一加载数据库和表对象。</p>
           </div>
-          <div class="ui-panel p-4">
+          <div class="ui-panel min-w-0 p-4">
             <BadgeCheck class="mb-3 text-emerald-700" :size="21" />
             <h2 class="font-semibold text-slate-950">结构化编辑</h2>
             <p class="mt-2 text-sm leading-6 text-slate-500">建库、建表、字段约束集中处理。</p>
           </div>
-          <div class="ui-panel p-4">
+          <div class="ui-panel min-w-0 p-4">
             <ShieldCheck class="mb-3 text-amber-700" :size="21" />
             <h2 class="font-semibold text-slate-950">高危保护</h2>
             <p class="mt-2 text-sm leading-6 text-slate-500">删除和修改类操作保留确认路径。</p>
@@ -128,9 +128,9 @@ async function connect() {
         </div>
       </section>
 
-      <section class="ui-card p-5 sm:p-6">
-        <div class="mb-6 flex items-start justify-between gap-4">
-          <div>
+      <section class="ui-card min-w-0 p-5 sm:p-6">
+        <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+          <div class="min-w-0">
             <h2 class="text-xl font-semibold text-slate-950">连接 MySQL</h2>
             <p class="mt-1 text-sm text-slate-500">填写服务端连接参数</p>
           </div>
@@ -187,7 +187,7 @@ async function connect() {
             </div>
           </div>
 
-          <div class="mt-2 grid gap-3 sm:grid-cols-2">
+          <div class="mt-2 grid gap-3 md:grid-cols-2">
             <button class="ui-button ui-button-secondary" type="button" :disabled="loading" @click="runTest">
               <Link2 />
               {{ loading ? '测试中...' : '测试连接' }}

@@ -64,6 +64,11 @@ button:disabled {
   min-height: 100vh;
 }
 
+.ui-card,
+.ui-panel {
+  min-width: 0;
+}
+
 .ui-button {
   display: inline-flex;
   min-height: 36px;
@@ -74,6 +79,8 @@ button:disabled {
   border-radius: 7px;
   padding: 0 12px;
   font-weight: 600;
+  text-align: center;
+  white-space: normal;
   color: var(--foreground);
   background: transparent;
   transition:
@@ -203,6 +210,7 @@ button:disabled {
 
 .ui-badge {
   display: inline-flex;
+  max-width: 100%;
   min-height: 24px;
   align-items: center;
   gap: 6px;
@@ -214,6 +222,12 @@ button:disabled {
   font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
+}
+
+.ui-card,
+.ui-panel,
+.ui-empty {
+  overflow-wrap: break-word;
 }
 
 .ui-badge-primary {

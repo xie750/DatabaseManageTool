@@ -7,6 +7,7 @@ import com.example.webmysql.db.DbAdapterFactory;
 import com.example.webmysql.db.DbType;
 import com.example.webmysql.db.DynamicSqlSessionFactoryBuilder;
 import com.example.webmysql.db.adapter.DbAdapter;
+import com.example.webmysql.db.dialect.DbDialect;
 import com.example.webmysql.dto.connection.ConnectionRequest;
 import com.example.webmysql.service.ConnectionService;
 import com.example.webmysql.vo.ConnectionVO;
@@ -77,16 +78,14 @@ public class ConnectionServiceImpl implements ConnectionService {
     }
 
     private HikariDataSource createDataSource(ConnectionRequest request, DbType dbType) {
-        if (dbType != DbType.MYSQL) {
-            throw new BizException("当前数据库类型暂未支持");
-        }
+        DbAdapter adapter = adapterFactory.get(dbType);
+        DbDialect dialect = adapter.dialect();
+
         HikariConfig config = new HikariConfig();
-        config.setJdbcUrl("jdbc:mysql://" + request.getHost() + ":" + request.getPort()
-                + "/?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
-                + "&useSSL=false&allowPublicKeyRetrieval=true");
+        config.setJdbcUrl(dialect.buildJdbcUrl(request.getHost(), request.getPort()));
+        config.setDriverClassName(dialect.driverClassName());
         config.setUsername(request.getUsername());
         config.setPassword(request.getPassword());
-        config.setDriverClassName("com.mysql.cj.jdbc.Driver");
         config.setMaximumPoolSize(5);
         config.setMinimumIdle(0);
         config.setConnectionTimeout(5000);
