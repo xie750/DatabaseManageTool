@@ -96,7 +96,7 @@ const form = reactive<ConnectionRequest>({
 });
 
 watch(() => form.dbType, (dbType) => {
-  form.port = dbType === 'SQL_SERVER' ? 1433 : 3306;
+  form.port = dbType === 'SQL_SERVER' ? 1433 : dbType === 'DM' ? 5236 : 3306;
 });
 
 let toastTimer: number | undefined;
@@ -234,6 +234,7 @@ async function connect() {
             <select id="db-type" v-model="form.dbType" class="ui-select">
               <option value="MYSQL">MySQL</option>
               <option value="SQL_SERVER">SQL Server</option>
+              <option value="DM">达梦</option>
             </select>
           </div>
 

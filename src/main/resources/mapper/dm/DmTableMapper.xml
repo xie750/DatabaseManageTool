@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.dm.DmTableMapper">
+    <select id="listTables" resultType="com.example.webmysql.vo.TableVO">
+        SELECT
+            t.TABLE_NAME AS name,
+            CAST(ep.VALUE AS VARCHAR(4000)) AS comment,
+            s.NUM_ROWS AS rowsCount,
+            TO_CHAR(t.CREATE_TIME, 'YYYY-MM-DD HH24:MI:SS') AS createTime,
+            TO_CHAR(t.UPDATE_TIME, 'YYYY-MM-DD HH24:MI:SS') AS updateTime
+        FROM INFORMATION_SCHEMA.TABLES t
+        LEFT JOIN ALL_USERS au ON au.USERNAME = t.TABLE_SCHEMA
+        LEFT JOIN SYS.USER_TABLES s ON s.TABLE_NAME = t.TABLE_NAME AND s.OWNER = t.TABLE_SCHEMA
+        LEFT JOIN SYS.EXTENDED_PROPERTIES ep
+            ON ep.CLASS_NAME = 'TABLE'
+           AND ep.NAME = 'COMMENT'
+           AND ep.OBJECT_ID = s.OBJECT_ID
+        WHERE t.TABLE_SCHEMA = #{schemaName}
+          AND t.TABLE_TYPE = 'BASE TABLE'
+        ORDER BY t.TABLE_NAME
+    </select>
+
+    <select id="listColumns" resultType="com.example.webmysql.vo.ColumnVO">
+        SELECT
+            c.COLUMN_NAME AS name,
+            c.DATA_TYPE AS dataType,
+            CASE
+                WHEN c.DATA_TYPE IN ('VARCHAR', 'CHAR') AND c.CHARACTER_MAXIMUM_LENGTH IS NOT NULL
+                    THEN c.DATA_TYPE || '(' || CAST(c.CHARACTER_MAXIMUM_LENGTH AS VARCHAR(20)) || ')'
+                WHEN c.DATA_TYPE IN ('DECIMAL', 'NUMERIC') AND c.NUMERIC_PRECISION IS NOT NULL
+                    THEN c.DATA_TYPE || '(' || CAST(c.NUMERIC_PRECISION AS VARCHAR(20)) || ',' || CAST(c.NUMERIC_SCALE AS VARCHAR(20)) || ')'
+                ELSE c.DATA_TYPE
+            END AS columnType,
+            CASE WHEN pk.COLUMN_NAME IS NULL THEN 0 ELSE 1 END AS primaryKey,
+            CASE WHEN c.EXTRA LIKE '%IDENTITY%' OR c.EXTRA LIKE '%AUTOINCREMENT%' THEN 1 ELSE 0 END AS autoIncrement,
+            c.IS_NULLABLE AS nullable,
+            c.COLUMN_DEFAULT AS defaultValue,
+            CAST(ep.VALUE AS VARCHAR(4000)) AS comment
+        FROM INFORMATION_SCHEMA.COLUMNS c
+        LEFT JOIN (
+            SELECT kcu.COLUMN_NAME, kcu.TABLE_SCHEMA, kcu.TABLE_NAME
+            FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+            INNER JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+                ON kcu.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+                AND kcu.TABLE_SCHEMA = tc.TABLE_SCHEMA
+                AND kcu.TABLE_NAME = tc.TABLE_NAME
+            WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+        ) pk ON pk.TABLE_SCHEMA = c.TABLE_SCHEMA
+            AND pk.TABLE_NAME = c.TABLE_NAME
+            AND pk.COLUMN_NAME = c.COLUMN_NAME
+        LEFT JOIN SYS.USER_TAB_COLS utc ON utc.COLUMN_NAME = c.COLUMN_NAME AND utc.TABLE_NAME = c.TABLE_NAME
+        LEFT JOIN SYS.EXTENDED_PROPERTIES ep
+            ON ep.CLASS_NAME = 'COLUMN'
+           AND ep.NAME = 'COMMENT'
+           AND ep.OBJECT_ID = utc.COLUMN_ID
+        WHERE c.TABLE_SCHEMA = #{schemaName}
+          AND c.TABLE_NAME = #{tableName}
+        ORDER BY c.ORDINAL_POSITION
+    </select>
+
+    <update id="createTable">
+        CREATE TABLE ${fullTableName} (
+            ${columnsSql}
+        )
+    </update>
+
+    <update id="renameTable">
+        EXEC sp_rename ${oldFullTableName}, ${newTableName}
+    </update>
+
+    <update id="dropTable">
+        DROP TABLE ${fullTableName}
+    </update>
+
+    <update id="addColumn">
+        ALTER TABLE ${fullTableName}
+        ADD ${columnSql}
+    </update>
+
+    <update id="dropColumn">
+        ALTER TABLE ${fullTableName}
+        DROP COLUMN ${columnName}
+    </update>
+
+    <update id="modifyColumn">
+        ALTER TABLE ${fullTableName}
+        ALTER COLUMN ${columnSql}
+    </update>
+
+    <select id="findPrimaryKey" resultType="string">
+        SELECT kcu.COLUMN_NAME
+        FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+        INNER JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+            ON kcu.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+            AND kcu.TABLE_SCHEMA = tc.TABLE_SCHEMA
+            AND kcu.TABLE_NAME = tc.TABLE_NAME
+        WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+          AND tc.TABLE_SCHEMA = #{schemaName}
+          AND tc.TABLE_NAME = #{tableName}
+        ORDER BY kcu.ORDINAL_POSITION
+        FETCH FIRST 1 ROW ONLY
+    </select>
+
+    <select id="findTableComment" resultType="string">
+        SELECT CAST(ep.VALUE AS VARCHAR(4000))
+        FROM SYS.USER_TABLES t
+        LEFT JOIN SYS.EXTENDED_PROPERTIES ep
+            ON ep.CLASS_NAME = 'TABLE'
+           AND ep.NAME = 'COMMENT'
+           AND ep.OBJECT_ID = t.OBJECT_ID
+        WHERE t.OWNER = #{schemaName}
+          AND t.TABLE_NAME = #{tableName}
+        FETCH FIRST 1 ROW ONLY
+    </select>
+</mapper>

@@ -56,6 +56,11 @@ public class SqlServerDialect implements DbDialect {
     }
 
     @Override
+    public boolean allowSqlConsoleWrite() {
+        return true;
+    }
+
+    @Override
     public String buildPagedSql(String originalSql, int page, int pageSize) {
         String trimmed = trimTrailingSemicolon(originalSql);
         String upper = trimmed.toUpperCase(Locale.ROOT);

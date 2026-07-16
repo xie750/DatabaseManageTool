@@ -210,6 +210,7 @@ const modifyForm = reactive({
 
 const typeOptions = ['int', 'bigint', 'decimal', 'double', 'varchar', 'char', 'text', 'longtext', 'date', 'datetime', 'timestamp', 'time', 'boolean'];
 const connection = computed(() => connectionStore.connection);
+const hasFeature = (feature: string) => Boolean(connection.value?.supportedFeatures?.includes(feature));
 const primaryKey = computed(() => schemaStore.tableDetail?.columns.find((column) => column.primaryKey)?.name || '');
 const hasPrimaryKey = computed(() => Boolean(primaryKey.value));
 
@@ -359,6 +360,12 @@ function triggerTableName(item: Record<string, unknown>) {
 }
 
 function quoteName(name: string) {
+  if (connection.value?.dbType === 'DM') {
+    return `"${name.toUpperCase().replace(/"/g, '""')}"`;
+  }
+  if (connection.value?.dbType === 'SQL_SERVER') {
+    return `[${name.replace(/]/g, ']]')}]`;
+  }
   return `\`${name.replace(/`/g, '``')}\``;
 }
 
@@ -377,6 +384,12 @@ function viewQueryTemplate(viewName: string) {
 }
 
 function functionDefinitionTemplate(functionName = 'function_name') {
+  if (connection.value?.dbType === 'DM') {
+    return `CREATE OR REPLACE FUNCTION ${qualifiedName(functionName)}(input_value INT)\nRETURN INT\nAS\nBEGIN\n  RETURN input_value;\nEND;`;
+  }
+  if (connection.value?.dbType === 'SQL_SERVER') {
+    return `CREATE OR ALTER FUNCTION ${qualifiedName(functionName)}(@input_value INT)\nRETURNS INT\nAS\nBEGIN\n  RETURN @input_value;\nEND;`;
+  }
   return `DELIMITER $$\n\nCREATE FUNCTION ${qualifiedName(functionName)}(input_value INT)\nRETURNS INT\nDETERMINISTIC\nREADS SQL DATA\nBEGIN\n  RETURN input_value;\nEND$$\n\nDELIMITER ;`;
 }
 
@@ -1149,6 +1162,14 @@ async function loadIndexes() {
 }
 
 function openDatabaseDialog(mode: 'create' | 'edit') {
+  if (mode === 'create' && !hasFeature('SCHEMA_CREATE')) {
+    showToast('error', '当前数据库不支持新建库');
+    return;
+  }
+  if (mode === 'edit' && !hasFeature('SCHEMA_CREATE')) {
+    showToast('error', '当前数据库不支持修改库配置');
+    return;
+  }
   databaseDialogMode.value = mode;
   databaseForm.databaseName = mode === 'edit' ? schemaStore.currentDatabase : '';
   databaseForm.charset = 'utf8mb4';
@@ -1182,6 +1203,10 @@ async function submitDatabase() {
 
 async function downloadDatabaseSql() {
   if (!connection.value || !schemaStore.currentDatabase) return;
+  if (!hasFeature('IMPORT_EXPORT')) {
+    showToast('error', '当前数据库不支持导出 SQL');
+    return;
+  }
   await guarded(async () => {
     await exportDatabase(connection.value!.connectionId, schemaStore.currentDatabase);
   }, 'SQL 文件已生成');
@@ -1189,6 +1214,10 @@ async function downloadDatabaseSql() {
 
 async function removeDatabase() {
   if (!connection.value || !schemaStore.currentDatabase) return;
+  if (!hasFeature('SCHEMA_DROP')) {
+    showToast('error', '当前数据库不支持删除库');
+    return;
+  }
   const confirmed = await askConfirm({
     title: '删除数据库',
     description: `确认删除数据库 ${schemaStore.currentDatabase}？该操作不可恢复。`,
@@ -1379,6 +1408,31 @@ async function removeSelectedFunction() {
   await removeFunction(selectedFunctionObject.value);
 }
 
+async function removeSelectedQuery(object: { id?: number; name: string }) {
+  if (!connection.value || !schemaStore.currentDatabase || !object.id) return;
+  const queryId = object.id;
+  const confirmed = await askConfirm({
+    title: '删除查询',
+    description: `确认删除保存查询 ${object.name}？`,
+    confirmText: '确认删除'
+  });
+  if (!confirmed) return;
+  await guarded(async () => {
+    await deleteSavedQuery(connection.value!.connectionId, schemaStore.currentDatabase, queryId);
+    schemaStore.savedQueries = await listSavedQueries(connection.value!.connectionId, schemaStore.currentDatabase);
+    if (selectedObjectKind.value === 'query' && selectedObjectName.value === object.name) {
+      selectedObjectName.value = '';
+      selectedObjectKind.value = '';
+    }
+    // Close editor if open
+    const editorId = `query:${schemaStore.currentDatabase}:${queryId}`;
+    const editorIndex = openedObjectEditors.value.findIndex((e) => e.id === editorId);
+    if (editorIndex >= 0) {
+      await closeObjectEditor(editorId, true);
+    }
+  }, '查询已删除');
+}
+
 // ─── 索引管理 ────────────────────────────────
 
 function openIndexDialog() {
@@ -1477,7 +1531,7 @@ watch(() => activeTab.value, async (val) => {
           <RefreshCcw />
           刷新
         </button>
-        <button class="ui-button ui-button-primary" type="button" @click="openDatabaseDialog('create')">
+        <button v-if="hasFeature('SCHEMA_CREATE')" class="ui-button ui-button-primary" type="button" @click="openDatabaseDialog('create')">
           <CirclePlus />
           新建库
         </button>
@@ -1651,19 +1705,19 @@ watch(() => activeTab.value, async (val) => {
                   <Code />
                   SQL 查询
                 </button>
-                <button class="ui-button ui-button-secondary" type="button" @click="openDatabaseDialog('edit')">
+                <button v-if="hasFeature('SCHEMA_CREATE')" class="ui-button ui-button-secondary" type="button" @click="openDatabaseDialog('edit')">
                   <Settings2 />
                   库配置
                 </button>
-                <button class="ui-button ui-button-secondary" type="button" :disabled="loading" @click="downloadDatabaseSql">
+                <button v-if="hasFeature('IMPORT_EXPORT')" class="ui-button ui-button-secondary" type="button" :disabled="loading" @click="downloadDatabaseSql">
                   <FileDown />
                   导出 SQL
                 </button>
-                <button class="ui-button ui-button-danger" type="button" @click="removeDatabase">
+                <button v-if="hasFeature('SCHEMA_DROP')" class="ui-button ui-button-danger" type="button" @click="removeDatabase">
                   <Trash2 />
                   删除库
                 </button>
-                <button class="ui-button ui-button-primary" type="button" @click="resetTableForm(); tableDialog = true">
+                <button v-if="hasFeature('TABLE_CREATE')" class="ui-button ui-button-primary" type="button" @click="resetTableForm(); tableDialog = true">
                   <CirclePlus />
                   创建表
                 </button>
@@ -1710,6 +1764,7 @@ watch(() => activeTab.value, async (val) => {
                       <th>说明</th>
                       <th>信息</th>
                       <th>更新时间</th>
+                      <th v-if="activeObjectFolder === 'queries'">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1730,9 +1785,15 @@ watch(() => activeTab.value, async (val) => {
                       <td class="truncate-cell text-slate-600">{{ object.description }}</td>
                       <td>{{ object.meta }}</td>
                       <td class="text-slate-500">{{ object.time }}</td>
+                      <td v-if="activeObjectFolder === 'queries' && object.kind === 'query'" class="text-center" @click.stop>
+                        <button class="ui-button ui-button-link text-red-600" type="button" :disabled="loading" @click="removeSelectedQuery(object)">
+                          <Trash2 :size="14" />
+                          删除
+                        </button>
+                      </td>
                     </tr>
                     <tr v-if="!browserObjectRows.length">
-                      <td colspan="5" class="text-center text-slate-500">暂无{{ activeObjectLabel }}</td>
+                      <td :colspan="activeObjectFolder === 'queries' ? 6 : 5" class="text-center text-slate-500">暂无{{ activeObjectLabel }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1951,43 +2012,29 @@ watch(() => activeTab.value, async (val) => {
                   v-if="activeObjectEditor.kind === 'view'"
                   class="ui-button ui-button-primary"
                   type="button"
-                  :disabled="loading"
-                  @click="submitObjectEditor(activeObjectEditor)"
+                  :disabled="activeObjectEditor.executing || !activeObjectEditor.querySql.trim()"
+                  @click="executeEditorQuery(activeObjectEditor)"
                 >
-                  <Save />
-                  {{ activeObjectEditor.mode === 'create' ? '创建视图' : '保存视图' }}
+                  <Play />
+                  执行查询
                 </button>
                 <button
                   v-else-if="activeObjectEditor.kind === 'function'"
                   class="ui-button ui-button-primary"
                   type="button"
-                  :disabled="loading || !activeObjectEditor.definitionSql.trim()"
-                  @click="submitObjectEditor(activeObjectEditor)"
+                  :disabled="activeObjectEditor.executing || !activeObjectEditor.querySql.trim()"
+                  @click="executeEditorQuery(activeObjectEditor)"
                 >
-                  <Save />
-                  保存函数
+                  <Play />
+                  执行查询
                 </button>
                 <button
                   v-else
                   class="ui-button ui-button-primary"
                   type="button"
-                  :disabled="loading || !activeObjectEditor.querySql.trim()"
-                  @click="submitObjectEditor(activeObjectEditor)"
+                  :disabled="activeObjectEditor.executing || !activeObjectEditor.querySql.trim()"
+                  @click="executeEditorQuery(activeObjectEditor)"
                 >
-                  <Save />
-                  {{ activeObjectEditor.mode === 'create' ? '保存查询' : '更新查询' }}
-                </button>
-                <button
-                  v-if="activeObjectEditor.kind === 'query' && activeObjectEditor.savedQueryId"
-                  class="ui-button ui-button-danger"
-                  type="button"
-                  :disabled="loading"
-                  @click="removeSavedQueryEditor(activeObjectEditor)"
-                >
-                  <Trash2 />
-                  删除查询
-                </button>
-                <button class="ui-button ui-button-primary" type="button" :disabled="activeObjectEditor.executing || !activeObjectEditor.querySql.trim()" @click="executeEditorQuery(activeObjectEditor)">
                   <Play />
                   执行查询
                 </button>
@@ -1995,42 +2042,6 @@ watch(() => activeTab.value, async (val) => {
             </div>
 
             <div class="grid gap-4 p-4">
-              <div v-if="activeObjectEditor.kind !== 'query'" class="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
-                <div>
-                  <label class="ui-label" :for="`object-editor-name-${activeObjectEditor.id}`">{{ objectEditorLabels[activeObjectEditor.kind] }}名</label>
-                  <input
-                    :id="`object-editor-name-${activeObjectEditor.id}`"
-                    v-model.trim="activeObjectEditor.name"
-                    class="ui-input"
-                    :disabled="activeObjectEditor.mode === 'edit'"
-                    :placeholder="activeObjectEditor.kind === 'view' ? 'view_name' : 'function_name'"
-                  />
-                </div>
-                <div class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-                  <span class="font-semibold text-slate-950">数据库</span>
-                  <span class="ml-2">{{ schemaStore.currentDatabase }}</span>
-                  <span class="mx-2 text-slate-300">/</span>
-                  <span>{{ activeObjectEditor.kind === 'view' ? 'CREATE VIEW' : 'CREATE FUNCTION' }}</span>
-                </div>
-              </div>
-              <div v-else class="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
-                <div>
-                  <label class="ui-label" :for="`object-editor-name-${activeObjectEditor.id}`">查询名</label>
-                  <input
-                    :id="`object-editor-name-${activeObjectEditor.id}`"
-                    v-model.trim="activeObjectEditor.name"
-                    class="ui-input"
-                    placeholder="sql01"
-                  />
-                </div>
-                <div class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-                  <span class="font-semibold text-slate-950">系统库</span>
-                  <span class="ml-2">SQLite</span>
-                  <span class="mx-2 text-slate-300">/</span>
-                  <span>{{ schemaStore.currentDatabase }}</span>
-                </div>
-              </div>
-
               <div v-if="activeObjectEditor.kind !== 'query'" class="grid gap-2">
                 <div class="flex items-center justify-between gap-3">
                   <h3 class="font-semibold text-slate-950">{{ activeObjectEditor.kind === 'view' ? '视图定义 SQL' : '函数定义 SQL' }}</h3>

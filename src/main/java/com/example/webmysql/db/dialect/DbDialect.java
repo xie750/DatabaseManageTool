@@ -3,6 +3,7 @@ package com.example.webmysql.db.dialect;
 import com.example.webmysql.dto.table.ColumnDefinition;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public interface DbDialect {
@@ -38,13 +39,34 @@ public interface DbDialect {
                 || upperSql.startsWith("EXPLAIN");
     }
 
+    default boolean allowSqlConsoleWrite() {
+        return false;
+    }
+
     default String buildPagedSql(String originalSql, int page, int pageSize) {
         String trimmed = trimTrailingSemicolon(originalSql);
-        if (trimmed.toUpperCase().contains(" LIMIT ")) {
-            trimmed = trimmed.replaceAll("(?i)\\s+LIMIT\\s+\\d+(\\s+OFFSET\\s+\\d+)?\\s*$", "");
+        int limitIndex = findLimitKeywordIndex(trimmed);
+        if (limitIndex >= 0) {
+            trimmed = trimmed.substring(0, limitIndex).trim();
         }
         int offset = (page - 1) * pageSize;
         return trimmed + " LIMIT " + pageSize + " OFFSET " + offset;
+    }
+
+    private int findLimitKeywordIndex(String sql) {
+        String upper = sql.toUpperCase(Locale.ROOT);
+        int limitPos = upper.lastIndexOf(" LIMIT ");
+        if (limitPos < 0) {
+            return -1;
+        }
+        int afterLimit = limitPos + 6;
+        while (afterLimit < upper.length() && Character.isWhitespace(upper.charAt(afterLimit))) {
+            afterLimit++;
+        }
+        if (afterLimit < upper.length() && Character.isDigit(upper.charAt(afterLimit))) {
+            return limitPos;
+        }
+        return -1;
     }
 
     default String trimTrailingSemicolon(String sql) {

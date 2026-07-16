@@ -76,9 +76,51 @@ function getSelectedSql() {
   return model.getValueInRange(selection).trim();
 }
 
+function isGoLine(line: string) {
+  return /^\s*GO\s*;?\s*$/i.test(line);
+}
+
+function findCurrentStatement() {
+  if (!editor) return '';
+  const model = editor.getModel();
+  const position = editor.getPosition();
+  if (!model || !position) return '';
+
+  const lineCount = model.getLineCount();
+  let startLine = 1;
+  let endLine = lineCount;
+
+  for (let line = position.lineNumber - 1; line >= 1; line--) {
+    const text = model.getLineContent(line);
+    if (isGoLine(text) || text.trim().endsWith(';')) {
+      startLine = line + 1;
+      break;
+    }
+  }
+
+  for (let line = position.lineNumber + 1; line <= lineCount; line++) {
+    const text = model.getLineContent(line);
+    if (isGoLine(text)) {
+      endLine = line - 1;
+      break;
+    }
+    if (text.trim().endsWith(';')) {
+      endLine = line;
+      break;
+    }
+  }
+
+  return model.getValueInRange({
+    startLineNumber: startLine,
+    startColumn: 1,
+    endLineNumber: endLine,
+    endColumn: model.getLineMaxColumn(endLine),
+  }).replace(/^\s*GO\s*;?\s*$/gim, '').trim();
+}
+
 function getExecutableSql() {
   const selectedSql = getSelectedSql();
-  return selectedSql || editor?.getValue().trim() || '';
+  return selectedSql || findCurrentStatement() || editor?.getValue().trim() || '';
 }
 
 defineExpose({

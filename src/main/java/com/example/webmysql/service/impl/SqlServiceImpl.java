@@ -42,12 +42,10 @@ public class SqlServiceImpl implements SqlService {
         if (context.getSupportedFeatures() == null || !context.getSupportedFeatures().contains(DbFeature.SQL_CONSOLE)) {
             throw new BizException("当前数据库不支持该能力：" + DbFeature.SQL_CONSOLE.name());
         }
-        String sql = request.getSql();
+        String sql = stripBatchSeparators(request.getSql());
         if (sql == null || sql.isBlank()) {
             throw new BizException("SQL 语句不能为空");
         }
-
-        SqlValidator.validate(sql);
 
         String databaseName = request.getDatabaseName();
         if (databaseName != null && !databaseName.isBlank()) {
@@ -67,6 +65,7 @@ public class SqlServiceImpl implements SqlService {
 
         DataSource dataSource = context.getDataSource();
         DbDialect dialect = context.getAdapter().dialect();
+        SqlValidator.validate(sql, dialect.allowSqlConsoleWrite());
         try (Connection conn = dataSource.getConnection()) {
             conn.setNetworkTimeout(
                     java.util.concurrent.Executors.newSingleThreadExecutor(),
@@ -81,14 +80,12 @@ public class SqlServiceImpl implements SqlService {
 
             String upperSql = sql.trim().toUpperCase(Locale.ROOT);
 
-            if (!dialect.isQuerySqlAllowed(upperSql)) {
-                throw new BizException("仅允许执行查询类 SQL");
-            }
-
             if (upperSql.startsWith("SELECT") || upperSql.startsWith("WITH")) {
                 executeSelect(conn, sql, pageSize, response, dialect);
-            } else {
+            } else if (dialect.isQuerySqlAllowed(upperSql)) {
                 executeShowOrDescribe(conn, sql, response);
+            } else {
+                executeUpdateStatement(conn, sql, response);
             }
 
             response.setSuccess(true);
@@ -203,6 +200,60 @@ public class SqlServiceImpl implements SqlService {
         }
     }
 
+    private void executeUpdateStatement(Connection conn, String sql,
+                                        SqlExecuteResponse response) throws SQLException {
+        try (Statement stmt = conn.createStatement()) {
+            boolean hasResultSet = stmt.execute(sql);
+            if (hasResultSet) {
+                readResultSet(stmt.getResultSet(), response);
+                return;
+            }
+            int affectedRows = stmt.getUpdateCount();
+            response.setColumns(List.of());
+            response.setRows(List.of());
+            response.setTotalRows(0);
+            response.setAffectedRows(Math.max(affectedRows, 0));
+        }
+    }
+
+    private void readResultSet(ResultSet rs, SqlExecuteResponse response) throws SQLException {
+        try (rs) {
+            ResultSetMetaData metaData = rs.getMetaData();
+            int columnCount = metaData.getColumnCount();
+
+            List<SqlResultColumn> columns = new ArrayList<>(columnCount);
+            for (int i = 1; i <= columnCount; i++) {
+                SqlResultColumn col = new SqlResultColumn();
+                col.setName(metaData.getColumnLabel(i));
+                col.setType(metaData.getColumnTypeName(i));
+                col.setNullable(metaData.isNullable(i) == ResultSetMetaData.columnNullable);
+                columns.add(col);
+            }
+            response.setColumns(columns);
+
+            List<SqlResultRow> rows = new ArrayList<>();
+            int count = 0;
+            int maxRows = SqlValidator.getMaxResultRows();
+            while (rs.next() && count < maxRows) {
+                SqlResultRow row = new SqlResultRow();
+                Map<String, Object> values = new LinkedHashMap<>(columnCount);
+                for (int j = 1; j <= columnCount; j++) {
+                    values.put(metaData.getColumnLabel(j), rs.getObject(j));
+                }
+                row.setValues(values);
+                rows.add(row);
+                count++;
+            }
+            response.setRows(rows);
+            response.setTotalRows(count);
+            response.setAffectedRows(count);
+
+            if (count >= maxRows) {
+                response.setError("结果集过大，仅展示前 " + maxRows + " 行");
+            }
+        }
+    }
+
     private String buildCountSql(String originalSql) {
         String trimmed = originalSql.trim();
         if (trimmed.endsWith(";")) {
@@ -239,6 +290,13 @@ public class SqlServiceImpl implements SqlService {
         } catch (Exception e) {
             // 历史记录保存失败不影响主流程
         }
+    }
+
+    private String stripBatchSeparators(String sql) {
+        if (sql == null) {
+            return null;
+        }
+        return sql.replaceAll("(?im)^\\s*GO\\s*;?\\s*$", "").trim();
     }
 
     @Override

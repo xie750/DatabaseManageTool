@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.dm.DmIndexMapper">
+    <select id="listIndexes" resultType="com.example.webmysql.vo.IndexVO">
+        SELECT
+            i.INDEX_NAME AS indexName,
+            CASE
+                WHEN i.UNIQUENESS = 'UNIQUE' THEN 'UNIQUE'
+                WHEN i.TABLE_NAME = t.CONSTRAINT_NAME THEN 'PRIMARY'
+                ELSE 'INDEX'
+            END AS indexType,
+            ic.COLUMN_NAME AS columnName,
+            ic.COLUMN_POSITION AS ordinalPosition,
+            CASE WHEN i.UNIQUENESS = 'UNIQUE' THEN 1 ELSE 0 END AS "unique"
+        FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS t
+        INNER JOIN INFORMATION_SCHEMA.INDEXES i
+            ON i.TABLE_SCHEMA = t.TABLE_SCHEMA
+            AND i.TABLE_NAME = t.TABLE_NAME
+            AND i.INDEX_NAME = t.CONSTRAINT_NAME
+        INNER JOIN INFORMATION_SCHEMA.INDEX_COLUMNS ic
+            ON ic.TABLE_SCHEMA = i.TABLE_SCHEMA
+            AND ic.TABLE_NAME = i.TABLE_NAME
+            AND ic.INDEX_NAME = i.INDEX_NAME
+        WHERE t.TABLE_SCHEMA = #{schemaName}
+          AND t.TABLE_NAME = #{tableName}
+          AND i.INDEX_NAME IS NOT NULL
+        ORDER BY i.INDEX_NAME, ic.COLUMN_POSITION
+    </select>
+
+    <update id="createIndex">
+        <choose>
+            <when test="unique">
+                CREATE UNIQUE INDEX ${indexName} ON ${fullTableName} (${quotedColumns})
+            </when>
+            <otherwise>
+                CREATE INDEX ${indexName} ON ${fullTableName} (${quotedColumns})
+            </otherwise>
+        </choose>
+    </update>
+
+    <update id="dropIndex">
+        DROP INDEX ${schemaName}.${indexName}
+    </update>
+</mapper>

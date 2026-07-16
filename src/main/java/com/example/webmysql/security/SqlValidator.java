@@ -8,10 +8,22 @@ public class SqlValidator {
         "SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN"
     };
 
+    private static final String[] WRITE_ALLOWED_PREFIXES = {
+        "SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN",
+        "INSERT", "UPDATE", "DELETE"
+    };
+
     private static final String[] DML_DDL_KEYWORDS = {
         "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE",
         "TRUNCATE", "CALL", "EXEC", "USE", "RENAME", "GRANT", "REVOKE",
         "REPLACE"
+    };
+
+    private static final String[] WRITE_BLOCKED_KEYWORDS = {
+        "BACKUP", "RESTORE", "ALTER LOGIN", "ALTER SERVER", "ALTER SYSTEM",
+        "CREATE LOGIN", "CREATE USER", "DROP USER", "DROP LOGIN", "DROP DATABASE",
+        "TRUNCATE", "CALL", "EXEC", "USE", "GRANT", "REVOKE", "RECONFIGURE",
+        "SHUTDOWN", "REPLACE"
     };
 
     private static final int MAX_SQL_LENGTH = 65535;
@@ -21,6 +33,10 @@ public class SqlValidator {
     }
 
     public static void validate(String sql) {
+        validate(sql, false);
+    }
+
+    public static void validate(String sql, boolean allowWrite) {
         if (sql == null || sql.isBlank()) {
             throw new BizException("SQL 语句不能为空");
         }
@@ -34,19 +50,15 @@ public class SqlValidator {
         String firstStatement = extractFirstStatement(trimmed);
 
         String upper = firstStatement.toUpperCase();
-        boolean allowed = false;
-        for (String prefix : ALLOWED_PREFIXES) {
-            if (upper.startsWith(prefix + " ") || upper.startsWith(prefix + "(") || upper.equals(prefix)) {
-                allowed = true;
-                break;
-            }
-        }
+        boolean allowed = startsWithAnyAllowedPrefix(upper, allowWrite ? WRITE_ALLOWED_PREFIXES : ALLOWED_PREFIXES);
         if (!allowed) {
-            throw new BizException("不允许执行此类型的 SQL 语句，仅允许 SELECT、SHOW、DESCRIBE、EXPLAIN");
+            throw new BizException(allowWrite
+                    ? "不允许执行此类型的 SQL 语句"
+                    : "不允许执行此类型的 SQL 语句，仅允许 SELECT、SHOW、DESCRIBE、EXPLAIN");
         }
 
         String stripped = stripCommentsAndStrings(firstStatement);
-        for (String keyword : DML_DDL_KEYWORDS) {
+        for (String keyword : allowWrite ? WRITE_BLOCKED_KEYWORDS : DML_DDL_KEYWORDS) {
             if (containsKeyword(stripped, keyword)) {
                 throw new BizException("SQL 中包含不允许的关键字：" + keyword);
             }
@@ -60,6 +72,15 @@ public class SqlValidator {
 
     public static int getMaxResultRows() {
         return MAX_RESULT_ROWS;
+    }
+
+    private static boolean startsWithAnyAllowedPrefix(String upperSql, String[] prefixes) {
+        for (String prefix : prefixes) {
+            if (upperSql.startsWith(prefix + " ") || upperSql.startsWith(prefix + "(") || upperSql.equals(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String extractFirstStatement(String sql) {
