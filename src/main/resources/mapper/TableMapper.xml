@@ -52,4 +52,19 @@
     <update id="dropTable">
         DROP TABLE ${fullTableName}
     </update>
+
+    <update id="addColumn">
+        ALTER TABLE ${fullTableName}
+        ADD COLUMN ${columnSql}
+    </update>
+
+    <update id="dropColumn">
+        ALTER TABLE ${fullTableName}
+        DROP COLUMN ${columnName}
+    </update>
+
+    <update id="modifyColumn">
+        ALTER TABLE ${fullTableName}
+        MODIFY COLUMN ${columnSql}
+    </update>
 </mapper>

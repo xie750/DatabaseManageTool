@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/connections/{connectionId}/databases")
@@ -53,5 +54,29 @@ public class DatabaseController {
                                   @RequestParam(defaultValue = "false") boolean confirm) {
         databaseService.dropDatabase(connectionId, databaseName, confirm);
         return ApiResponse.ok(null);
+    }
+
+    @GetMapping("/{databaseName}/procedures")
+    public ApiResponse<List<Map<String, Object>>> procedures(@PathVariable String connectionId,
+                                                              @PathVariable String databaseName) {
+        return ApiResponse.ok("查询成功", databaseService.listProcedures(connectionId, databaseName));
+    }
+
+    @GetMapping("/{databaseName}/functions")
+    public ApiResponse<List<Map<String, Object>>> functions(@PathVariable String connectionId,
+                                                             @PathVariable String databaseName) {
+        return ApiResponse.ok("查询成功", databaseService.listFunctions(connectionId, databaseName));
+    }
+
+    @GetMapping("/{databaseName}/triggers")
+    public ApiResponse<List<Map<String, Object>>> triggers(@PathVariable String connectionId,
+                                                            @PathVariable String databaseName) {
+        return ApiResponse.ok("查询成功", databaseService.listTriggers(connectionId, databaseName));
+    }
+
+    @GetMapping("/{databaseName}/events")
+    public ApiResponse<List<Map<String, Object>>> events(@PathVariable String connectionId,
+                                                          @PathVariable String databaseName) {
+        return ApiResponse.ok("查询成功", databaseService.listEvents(connectionId, databaseName));
     }
 }

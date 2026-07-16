@@ -162,7 +162,7 @@ async function connect() {
               <label class="ui-label" for="host">Host</label>
               <div class="relative">
                 <Server class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" :size="16" />
-                <input id="host" v-model.trim="form.host" class="ui-input pl-9" placeholder="127.0.0.1" autocomplete="off" />
+                <input id="host" v-model.trim="form.host" class="ui-input input-with-icon" placeholder="127.0.0.1" autocomplete="off" />
               </div>
             </div>
             <div>
@@ -171,19 +171,19 @@ async function connect() {
             </div>
           </div>
 
-          <div>
+          <div class="mt-4">
             <label class="ui-label" for="username">Username</label>
             <div class="relative">
               <KeyRound class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" :size="16" />
-              <input id="username" v-model.trim="form.username" class="ui-input pl-9" autocomplete="username" placeholder="root" />
+              <input id="username" v-model.trim="form.username" class="ui-input input-with-icon" autocomplete="username" placeholder="root" />
             </div>
           </div>
 
-          <div>
+          <div class="mt-4">
             <label class="ui-label" for="password">Password</label>
             <div class="relative">
               <LockKeyhole class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" :size="16" />
-              <input id="password" v-model="form.password" class="ui-input pl-9" type="password" autocomplete="current-password" />
+              <input id="password" v-model="form.password" class="ui-input input-with-icon" type="password" autocomplete="current-password" />
             </div>
           </div>
 

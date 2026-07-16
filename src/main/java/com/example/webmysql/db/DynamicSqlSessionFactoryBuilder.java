@@ -15,7 +15,7 @@ public class DynamicSqlSessionFactoryBuilder {
     public SqlSessionFactory build(HikariDataSource dataSource) throws Exception {
         SqlSessionFactoryBean bean = new SqlSessionFactoryBean();
         bean.setDataSource(dataSource);
-        bean.setMapperLocations(resolver.getResources("classpath*:mapper/*.xml"));
+        bean.setMapperLocations(resolver.getResources("classpath*:mapper/**/*.xml"));
 
         org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration();
         configuration.setMapUnderscoreToCamelCase(false);

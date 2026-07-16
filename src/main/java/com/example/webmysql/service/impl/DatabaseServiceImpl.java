@@ -12,6 +12,7 @@ import com.example.webmysql.vo.DatabaseVO;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -52,6 +53,30 @@ public class DatabaseServiceImpl implements DatabaseService {
         ConnectionContext context = registry.require(connectionId);
         validateSchemaForWrite(databaseName);
         context.getAdapter().dropDatabase(context, databaseName);
+    }
+
+    @Override
+    public List<Map<String, Object>> listProcedures(String connectionId, String databaseName) {
+        ConnectionContext context = registry.require(connectionId);
+        return context.getAdapter().listProcedures(context, databaseName);
+    }
+
+    @Override
+    public List<Map<String, Object>> listFunctions(String connectionId, String databaseName) {
+        ConnectionContext context = registry.require(connectionId);
+        return context.getAdapter().listFunctions(context, databaseName);
+    }
+
+    @Override
+    public List<Map<String, Object>> listTriggers(String connectionId, String databaseName) {
+        ConnectionContext context = registry.require(connectionId);
+        return context.getAdapter().listTriggers(context, databaseName);
+    }
+
+    @Override
+    public List<Map<String, Object>> listEvents(String connectionId, String databaseName) {
+        ConnectionContext context = registry.require(connectionId);
+        return context.getAdapter().listEvents(context, databaseName);
     }
 
     private void validateSchemaForWrite(String databaseName) {

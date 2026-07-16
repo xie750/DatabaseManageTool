@@ -356,3 +356,7 @@ button:disabled {
     display: none !important;
   }
 }
+
+.input-with-icon {
+  padding-left: 36px;
+}

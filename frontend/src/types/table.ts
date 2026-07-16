@@ -17,9 +17,21 @@ export interface CreateTableRequest {
   columns: ColumnDefinition[];
 }
 
+export enum TableOperationType {
+  ADD_COLUMN = 'ADD_COLUMN',
+  DROP_COLUMN = 'DROP_COLUMN',
+  MODIFY_COLUMN = 'MODIFY_COLUMN',
+  RENAME_TABLE = 'RENAME_TABLE',
+  SET_COMMENT = 'SET_COMMENT'
+}
+
+export interface TableOperation {
+  type: TableOperationType;
+  column: ColumnDefinition;
+}
+
 export interface UpdateTableRequest {
-  newTableName?: string;
-  comment?: string;
+  operations: TableOperation[];
   confirm: boolean;
 }
 

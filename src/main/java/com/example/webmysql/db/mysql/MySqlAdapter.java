@@ -1,12 +1,16 @@
 package com.example.webmysql.db.mysql;
 
+import com.example.webmysql.common.BizException;
 import com.example.webmysql.common.PageResult;
 import com.example.webmysql.db.ConnectionContext;
 import com.example.webmysql.db.DbFeature;
 import com.example.webmysql.db.DbType;
 import com.example.webmysql.db.adapter.DbAdapter;
 import com.example.webmysql.db.dialect.DbDialect;
+import com.example.webmysql.dto.table.ColumnDefinition;
 import com.example.webmysql.dto.table.CreateTableRequest;
+import com.example.webmysql.dto.table.TableOperation;
+import com.example.webmysql.dto.table.TableOperationType;
 import com.example.webmysql.dto.table.UpdateTableRequest;
 import com.example.webmysql.mapper.DataMapper;
 import com.example.webmysql.mapper.DatabaseMapper;
@@ -14,15 +18,25 @@ import com.example.webmysql.mapper.MetadataMapper;
 import com.example.webmysql.mapper.TableMapper;
 import com.example.webmysql.vo.ColumnVO;
 import com.example.webmysql.vo.DatabaseVO;
+import com.example.webmysql.vo.IndexVO;
 import com.example.webmysql.vo.TableVO;
+import com.example.webmysql.vo.ViewVO;
+import com.example.webmysql.security.SqlIdentifierValidator;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.stereotype.Component;
 
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Component
 public class MySqlAdapter implements DbAdapter {
@@ -55,7 +69,9 @@ public class MySqlAdapter implements DbAdapter {
                 DbFeature.ROW_QUERY,
                 DbFeature.ROW_INSERT,
                 DbFeature.ROW_UPDATE,
-                DbFeature.ROW_DELETE
+                DbFeature.ROW_DELETE,
+                DbFeature.VIEW_MANAGE,
+                DbFeature.INDEX_MANAGE
         );
     }
 
@@ -112,20 +128,80 @@ public class MySqlAdapter implements DbAdapter {
 
     @Override
     public int updateTable(ConnectionContext context, String schemaName, String tableName, UpdateTableRequest request) {
-        int affected = 0;
+        if (request.getOperations() == null || request.getOperations().isEmpty()) {
+            throw new BizException("至少需要包含一个修改操作");
+        }
+
+        int totalAffected = 0;
         String currentTableName = tableName;
-        if (request.getNewTableName() != null && !request.getNewTableName().isBlank()
-                && !request.getNewTableName().equals(tableName)) {
-            String oldFullName = dialect.fullTableName(schemaName, tableName);
-            String newFullName = dialect.fullTableName(schemaName, request.getNewTableName());
-            affected += withMapper(context, TableMapper.class, mapper -> mapper.renameTable(oldFullName, newFullName));
-            currentTableName = request.getNewTableName();
+
+        for (TableOperation op : request.getOperations()) {
+            totalAffected += executeTableOperation(context, schemaName, currentTableName, op);
+            // RENAME_TABLE 后，后续操作使用新表名
+            if (op.getType() == TableOperationType.RENAME_TABLE && op.getColumn() != null) {
+                currentTableName = op.getColumn().getName();
+            }
         }
-        if (request.getComment() != null) {
-            String fullName = dialect.fullTableName(schemaName, currentTableName);
-            affected += withMapper(context, TableMapper.class, mapper -> mapper.alterTableComment(fullName, request.getComment()));
+        return totalAffected;
+    }
+
+    private int executeTableOperation(ConnectionContext context, String schemaName,
+                                       String currentTableName, TableOperation op) {
+        return switch (op.getType()) {
+            case ADD_COLUMN -> {
+                validateColumnDefinition(op.getColumn(), "新增字段");
+                String fullName = dialect.fullTableName(schemaName, currentTableName);
+                String colSql = dialect.columnsDefinitionSql(java.util.List.of(op.getColumn()));
+                yield withMapper(context, TableMapper.class,
+                        mapper -> mapper.addColumn(fullName, colSql));
+            }
+            case DROP_COLUMN -> {
+                String colName = requireColumnName(op, "删除字段");
+                String fullName = dialect.fullTableName(schemaName, currentTableName);
+                yield withMapper(context, TableMapper.class,
+                        mapper -> mapper.dropColumn(fullName, dialect.quoteIdentifier(colName)));
+            }
+            case MODIFY_COLUMN -> {
+                validateColumnDefinition(op.getColumn(), "修改字段");
+                String fullName = dialect.fullTableName(schemaName, currentTableName);
+                String colSql = dialect.columnsDefinitionSql(java.util.List.of(op.getColumn()));
+                yield withMapper(context, TableMapper.class,
+                        mapper -> mapper.modifyColumn(fullName, colSql));
+            }
+            case RENAME_TABLE -> {
+                String newTableName = requireColumnName(op, "新表名");
+                String oldFullName = dialect.fullTableName(schemaName, currentTableName);
+                String newFullName = dialect.fullTableName(schemaName, newTableName);
+                yield withMapper(context, TableMapper.class,
+                        mapper -> mapper.renameTable(oldFullName, newFullName));
+            }
+            case SET_COMMENT -> {
+                String comment = op.getColumn() != null ? op.getColumn().getComment() : null;
+                if (comment == null || comment.isBlank()) {
+                    throw new BizException("SET_COMMENT 操作需要提供 comment 字段");
+                }
+                String fullName = dialect.fullTableName(schemaName, currentTableName);
+                yield withMapper(context, TableMapper.class,
+                        mapper -> mapper.alterTableComment(fullName, comment));
+            }
+        };
+    }
+
+    private void validateColumnDefinition(ColumnDefinition column, String operation) {
+        if (column == null || column.getName() == null || column.getName().isBlank()) {
+            throw new BizException(operation + "操作需要指定字段名（column.name）");
         }
-        return affected;
+        if (column.getDataType() == null || column.getDataType().isBlank()) {
+            throw new BizException(operation + "操作需要指定字段类型（column.dataType）");
+        }
+        SqlIdentifierValidator.validate(column.getName(), "字段名");
+    }
+
+    private String requireColumnName(TableOperation op, String fieldLabel) {
+        if (op.getColumn() == null || op.getColumn().getName() == null || op.getColumn().getName().isBlank()) {
+            throw new BizException(fieldLabel + "需要指定 column.name");
+        }
+        return op.getColumn().getName();
     }
 
     @Override
@@ -169,6 +245,206 @@ public class MySqlAdapter implements DbAdapter {
                 dialect.quoteIdentifier(primaryKey),
                 primaryValue));
     }
+
+    // ─── 视图管理 ────────────────────────────────
+
+    @Override
+    public List<ViewVO> listViews(ConnectionContext context, String schemaName) {
+        String sql = "SELECT TABLE_NAME AS name, VIEW_DEFINITION AS definition, "
+                   + "TABLE_COMMENT AS comment "
+                   + "FROM information_schema.VIEWS "
+                   + "WHERE TABLE_SCHEMA = '" + schemaName.replace("'", "''") + "'";
+        return jdbcQuery(context, sql, rs -> {
+            ViewVO vo = new ViewVO();
+            vo.setName(rs.getString("name"));
+            vo.setDefinition(rs.getString("definition"));
+            vo.setComment(rs.getString("comment"));
+            return vo;
+        });
+    }
+
+    @Override
+    public String createView(ConnectionContext context, String schemaName, String viewName,
+                             String viewDefinition, String comment) {
+        String fullName = dialect.fullTableName(schemaName, viewName);
+        String sql = "CREATE OR REPLACE VIEW " + fullName + " AS " + viewDefinition;
+        if (comment != null && !comment.isBlank()) {
+            sql += " /* " + comment.replace("*/", "* /") + " */";
+        }
+        return jdbcUpdate(context, sql);
+    }
+
+    @Override
+    public void dropView(ConnectionContext context, String schemaName, String viewName, boolean confirm) {
+        if (!confirm) {
+            throw new BizException("请确认后再执行该操作");
+        }
+        String fullName = dialect.fullTableName(schemaName, viewName);
+        String sql = "DROP VIEW " + fullName;
+        jdbcUpdate(context, sql);
+    }
+
+    // ─── 索引管理 ────────────────────────────────
+
+    @Override
+    public List<IndexVO> listIndexes(ConnectionContext context, String schemaName, String tableName) {
+        String sql = "SHOW INDEX FROM " + dialect.fullTableName(schemaName, tableName);
+        return jdbcQuery(context, sql, rs -> {
+            IndexVO vo = new IndexVO();
+            vo.setIndexName(rs.getString("Key_name"));
+            vo.setIndexType(mapIndexType(rs.getString("Key_name"), rs.getString("Non_unique")));
+            vo.setColumnName(rs.getString("Column_name"));
+            vo.setOrdinalPosition(rs.getInt("Seq_in_index"));
+            vo.setUnique(!"0".equals(rs.getString("Non_unique")));
+            return vo;
+        });
+    }
+
+    @Override
+    public void createIndex(ConnectionContext context, String schemaName, String tableName,
+                            String indexName, String indexType, List<String> columnNames, boolean unique) {
+        String fullTableName = dialect.fullTableName(schemaName, tableName);
+        String quotedColumns = columnNames.stream()
+                .map(dialect::quoteIdentifier)
+                .collect(Collectors.joining(", "));
+
+        String sql;
+        if ("FULLTEXT".equalsIgnoreCase(indexType)) {
+            sql = "CREATE FULLTEXT INDEX " + dialect.quoteIdentifier(indexName)
+                + " ON " + fullTableName + " (" + quotedColumns + ")";
+        } else if (unique) {
+            sql = "CREATE UNIQUE INDEX " + dialect.quoteIdentifier(indexName)
+                + " ON " + fullTableName + " (" + quotedColumns + ")";
+        } else {
+            sql = "CREATE INDEX " + dialect.quoteIdentifier(indexName)
+                + " ON " + fullTableName + " (" + quotedColumns + ")";
+        }
+        jdbcUpdate(context, sql);
+    }
+
+    @Override
+    public void dropIndex(ConnectionContext context, String schemaName, String tableName,
+                          String indexName, boolean confirm) {
+        if (!confirm) {
+            throw new BizException("请确认后再执行该操作");
+        }
+        String fullTableName = dialect.fullTableName(schemaName, tableName);
+        String sql = "DROP INDEX " + dialect.quoteIdentifier(indexName) + " ON " + fullTableName;
+        jdbcUpdate(context, sql);
+    }
+
+    // ─── 内部 JDBC 工具方法 ──────────────────────
+
+    private <R> List<R> jdbcQuery(ConnectionContext context, String sql, RowMapper<R> mapper) {
+        List<R> results = new ArrayList<>();
+        try (Connection conn = context.getDataSource().getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                results.add(mapper.map(rs));
+            }
+        } catch (SQLException ex) {
+            throw new BizException("数据库查询失败：" + ex.getMessage());
+        }
+        return results;
+    }
+
+    private String jdbcUpdate(ConnectionContext context, String sql) {
+        try (Connection conn = context.getDataSource().getConnection();
+             Statement stmt = conn.createStatement()) {
+            int affected = stmt.executeUpdate(sql);
+            return "操作成功，影响 " + affected + " 行";
+        } catch (SQLException ex) {
+            throw new BizException("操作失败：" + ex.getMessage());
+        }
+    }
+
+    private String mapIndexType(String keyName, String nonUnique) {
+        if ("PRIMARY".equalsIgnoreCase(keyName)) {
+            return "PRIMARY";
+        }
+        if (!"0".equals(nonUnique)) {
+            return "UNIQUE";
+        }
+        return "INDEX";
+    }
+
+    // ─── 数据库对象浏览（只读展示） ──────────────
+
+    @Override
+    public List<java.util.Map<String, Object>> listProcedures(ConnectionContext context, String schemaName) {
+        String sql = "SELECT ROUTINE_NAME AS name, ROUTINE_DEFINITION AS definition, "
+                   + "ROUTINE_TYPE AS type "
+                   + "FROM information_schema.ROUTINES "
+                   + "WHERE ROUTINE_SCHEMA = '" + schemaName.replace("'", "''") + "' "
+                   + "AND ROUTINE_TYPE = 'PROCEDURE'";
+        return jdbcQuery(context, sql, rs -> {
+            java.util.Map<String, Object> map = new java.util.HashMap<>();
+            map.put("name", rs.getString("name"));
+            map.put("definition", rs.getString("definition"));
+            map.put("type", rs.getString("type"));
+            return map;
+        });
+    }
+
+    @Override
+    public List<java.util.Map<String, Object>> listFunctions(ConnectionContext context, String schemaName) {
+        String sql = "SELECT ROUTINE_NAME AS name, ROUTINE_DEFINITION AS definition, "
+                   + "ROUTINE_TYPE AS type "
+                   + "FROM information_schema.ROUTINES "
+                   + "WHERE ROUTINE_SCHEMA = '" + schemaName.replace("'", "''") + "' "
+                   + "AND ROUTINE_TYPE = 'FUNCTION'";
+        return jdbcQuery(context, sql, rs -> {
+            java.util.Map<String, Object> map = new java.util.HashMap<>();
+            map.put("name", rs.getString("name"));
+            map.put("definition", rs.getString("definition"));
+            map.put("type", rs.getString("type"));
+            return map;
+        });
+    }
+
+    @Override
+    public List<java.util.Map<String, Object>> listTriggers(ConnectionContext context, String schemaName) {
+        String sql = "SELECT TRIGGER_NAME AS name, ACTION_STATEMENT AS definition, "
+                   + "EVENT_MANIPULATION AS event, ACTION_TIMING AS timing, "
+                   + "EVENT_OBJECT_TABLE AS tableName "
+                   + "FROM information_schema.TRIGGERS "
+                   + "WHERE TRIGGER_SCHEMA = '" + schemaName.replace("'", "''") + "'";
+        return jdbcQuery(context, sql, rs -> {
+            java.util.Map<String, Object> map = new java.util.HashMap<>();
+            map.put("name", rs.getString("name"));
+            map.put("definition", rs.getString("definition"));
+            map.put("event", rs.getString("event"));
+            map.put("timing", rs.getString("timing"));
+            map.put("tableName", rs.getString("tableName"));
+            return map;
+        });
+    }
+
+    @Override
+    public List<java.util.Map<String, Object>> listEvents(ConnectionContext context, String schemaName) {
+        String sql = "SELECT EVENT_NAME AS name, EVENT_DEFINITION AS definition, "
+                   + "EVENT_TYPE, EXECUTE_AT, INTERVAL_VALUE, INTERVAL_FIELD "
+                   + "FROM information_schema.EVENTS "
+                   + "WHERE EVENT_SCHEMA = '" + schemaName.replace("'", "''") + "'";
+        return jdbcQuery(context, sql, rs -> {
+            java.util.Map<String, Object> map = new java.util.HashMap<>();
+            map.put("name", rs.getString("name"));
+            map.put("definition", rs.getString("definition"));
+            map.put("eventType", rs.getString("EVENT_TYPE"));
+            map.put("executeAt", rs.getString("EXECUTE_AT"));
+            map.put("intervalValue", rs.getString("INTERVAL_VALUE"));
+            map.put("intervalField", rs.getString("INTERVAL_FIELD"));
+            return map;
+        });
+    }
+
+    @FunctionalInterface
+    private interface RowMapper<R> {
+        R map(ResultSet rs) throws SQLException;
+    }
+
+    // ─── MyBatis Mapper 工具 ────────────────────
 
     private <M, R> R withMapper(ConnectionContext context, Class<M> mapperType, Function<M, R> callback) {
         try (SqlSession session = context.getSqlSessionFactory().openSession(true)) {

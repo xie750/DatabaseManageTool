@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   AlertTriangle,
   Braces,
   ChevronRight,
   CirclePlus,
+  Clock,
+  Code,
   Columns3,
   Database,
+  FileCode,
   FolderOpen,
   LogOut,
   Pencil,
@@ -17,15 +20,20 @@ import {
   Settings2,
   Table2,
   Trash2,
-  X
+  X,
+  Zap
 } from 'lucide-vue-next';
 import { closeConnection } from '../api/connection';
-import { createDatabase, dropDatabase, listDatabases, updateDatabase } from '../api/database';
-import { createTable, dropTable, getTable, listTables } from '../api/table';
+import { createDatabase, dropDatabase, listDatabases, updateDatabase, listProcedures, listFunctions, listTriggers, listEvents } from '../api/database';
+import { createTable, dropTable, getTable, listTables, updateTable } from '../api/table';
+import { createView, dropView, listViews } from '../api/views';
+import { createIndex, dropIndex as dropIndexApi, listIndexes } from '../api/indexes';
 import { deleteRow, insertRow, pageRows, updateRow } from '../api/data';
 import { connectionStore, setConnection } from '../stores/connectionStore';
-import { schemaStore, selectDatabase, selectTable } from '../stores/schemaStore';
-import type { ColumnDefinition, CreateTableRequest } from '../types/table';
+import { schemaStore, selectDatabase, selectTable, folderState } from '../stores/schemaStore';
+import FolderRow from '../components/tree/FolderRow.vue';
+import type { ColumnDefinition, CreateTableRequest, TableOperation } from '../types/table';
+import { TableOperationType } from '../types/table';
 import type { RowData } from '../types/data';
 
 type ToastKind = 'success' | 'error' | 'info';
@@ -33,13 +41,54 @@ type ConfirmVariant = 'danger' | 'default';
 
 const router = useRouter();
 const loading = ref(false);
-const activeTab = ref<'structure' | 'data'>('structure');
+const activeTab = ref<'structure' | 'data' | 'indexes'>('structure');
 const databaseDialog = ref(false);
 const databaseDialogMode = ref<'create' | 'edit'>('create');
 const tableDialog = ref(false);
+const tableDialogMode = ref<'create' | 'modify'>('create');
+const modifyDialog = ref(false);
 const rowDialog = ref(false);
 const rowDialogMode = ref<'create' | 'edit'>('create');
 const editingRow = ref<RowData | null>(null);
+
+const viewDialog = ref(false);
+const viewDialogMode = ref<'create' | 'edit'>('create');
+const viewForm = reactive({ viewName: '', viewDefinition: '', comment: '' });
+
+const indexDialog = ref(false);
+const indexDialogMode = ref<'create' | 'edit'>('create');
+const indexForm = reactive({ indexName: '', indexType: 'INDEX', unique: false, columnNames: [] as string[] });
+
+const activeSubTab = ref<'tables' | 'views'>('tables');
+const currentView = ref<string>('');
+const currentIndexes = ref<import('../types/index').IndexVO[]>([]);
+
+function toggleFolder(dbName: string, folder: 'tables' | 'views' | 'procedures' | 'functions' | 'triggers' | 'events') {
+  if (!folderState[dbName]) {
+    folderState[dbName] = { tables: false, views: false, procedures: false, functions: false, triggers: false, events: false };
+  }
+  folderState[dbName][folder] = !folderState[dbName][folder];
+}
+
+async function loadDatabaseObjects() {
+  if (!connection.value || !schemaStore.currentDatabase) return;
+  const db = schemaStore.currentDatabase;
+  const cid = connection.value.connectionId;
+  try {
+    const [procedures, functions, triggers, events] = await Promise.all([
+      listProcedures(cid, db),
+      listFunctions(cid, db),
+      listTriggers(cid, db),
+      listEvents(cid, db)
+    ]);
+    schemaStore.procedures = procedures;
+    schemaStore.functions = functions;
+    schemaStore.triggers = triggers;
+    schemaStore.events = events;
+  } catch {
+    // Silently fail for unsupported object types
+  }
+}
 
 const toast = reactive({
   show: false,
@@ -70,6 +119,12 @@ const tableForm = reactive<CreateTableRequest>({
 });
 
 const rowForm = reactive<Record<string, string>>({});
+
+const modifyForm = reactive({
+  tableName: '',
+  comment: '',
+  columns: [] as ColumnDefinition[]
+});
 
 const typeOptions = ['int', 'bigint', 'decimal', 'double', 'varchar', 'char', 'text', 'longtext', 'date', 'datetime', 'timestamp', 'time', 'boolean'];
 const connection = computed(() => connectionStore.connection);
@@ -135,6 +190,116 @@ function resetTableForm() {
   tableForm.columns = [newColumn()];
 }
 
+function openModifyDialog() {
+  if (!schemaStore.currentTable || !schemaStore.tableDetail) return;
+  modifyForm.tableName = schemaStore.currentTable;
+  modifyForm.comment = schemaStore.tableDetail.comment || '';
+  modifyForm.columns = schemaStore.tableDetail.columns.map(col => ({
+    name: col.name,
+    dataType: col.dataType,
+    length: null,
+    precision: null,
+    scale: null,
+    primaryKey: col.primaryKey,
+    autoIncrement: col.autoIncrement,
+    nullable: !col.primaryKey && !col.autoIncrement,
+    defaultValue: col.defaultValue ?? null,
+    comment: col.comment || ''
+  }));
+  modifyDialog.value = true;
+}
+
+function resetModifyForm() {
+  modifyForm.tableName = '';
+  modifyForm.comment = '';
+  modifyForm.columns = [newColumn()];
+}
+
+function addModifyColumn() {
+  modifyForm.columns.push(newColumn());
+}
+
+function removeModifyColumn(index: number) {
+  if (modifyForm.columns.length > 1) {
+    modifyForm.columns.splice(index, 1);
+  }
+}
+
+function buildModifyOperations(): TableOperation[] {
+  const operations: TableOperation[] = [];
+  const current = schemaStore.tableDetail?.columns || [];
+  const currentMap = new Map(current.map(c => [c.name, c]));
+  const newMap = new Map(modifyForm.columns.filter(c => c.name).map(c => [c.name, c]));
+
+  // Detect renamed tables
+  const oldTableName = schemaStore.currentTable || '';
+
+  // Set comment if changed
+  const oldComment = schemaStore.tableDetail?.comment || '';
+  if (modifyForm.comment !== oldComment) {
+    operations.push({ type: TableOperationType.SET_COMMENT, column: { comment: modifyForm.comment, name: '' } as ColumnDefinition });
+  }
+
+  // Detect added columns
+  for (const col of modifyForm.columns) {
+    if (!col.name) continue;
+    if (!currentMap.has(col.name)) {
+      operations.push({ type: TableOperationType.ADD_COLUMN, column: JSON.parse(JSON.stringify(col)) });
+    }
+  }
+
+  // Detect dropped columns
+  for (const col of current) {
+    if (!newMap.has(col.name)) {
+      operations.push({ type: TableOperationType.DROP_COLUMN, column: { name: col.name, dataType: '', length: null, precision: null, scale: null, primaryKey: false, autoIncrement: false, nullable: true, defaultValue: null, comment: '' } });
+    }
+  }
+
+  // Detect modified columns
+  for (const col of modifyForm.columns) {
+    if (!col.name || !currentMap.has(col.name)) continue;
+    const oldCol = currentMap.get(col.name)!;
+    const changed =
+      col.dataType !== oldCol.dataType ||
+      col.primaryKey !== oldCol.primaryKey ||
+      col.autoIncrement !== oldCol.autoIncrement ||
+      col.nullable !== (!oldCol.primaryKey && !oldCol.autoIncrement) ||
+      col.comment !== (oldCol.comment || '');
+    if (changed) {
+      operations.push({ type: TableOperationType.MODIFY_COLUMN, column: JSON.parse(JSON.stringify(col)) });
+    }
+  }
+
+  // Rename table
+  if (modifyForm.tableName && modifyForm.tableName !== oldTableName) {
+    operations.push({ type: TableOperationType.RENAME_TABLE, column: { name: modifyForm.tableName, dataType: '', length: null, precision: null, scale: null, primaryKey: false, autoIncrement: false, nullable: true, defaultValue: null, comment: '' } });
+  }
+
+  return operations;
+}
+
+async function submitModify() {
+  if (!connection.value || !schemaStore.currentDatabase || !schemaStore.currentTable) return;
+
+  const operations = buildModifyOperations();
+  if (operations.length === 0) {
+    showToast('info', '未检测到变更');
+    return;
+  }
+
+  await guarded(async () => {
+    await updateTable(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, {
+      operations,
+      confirm: true
+    });
+    modifyDialog.value = false;
+    // Refresh table list and detail
+    schemaStore.tables = await listTables(connection.value!.connectionId, schemaStore.currentDatabase);
+    schemaStore.tableDetail = await getTable(connection.value!.connectionId, schemaStore.currentDatabase, modifyForm.tableName || schemaStore.currentTable);
+    schemaStore.currentTable = modifyForm.tableName || schemaStore.currentTable;
+  }, '表结构已更新');
+}
+
 function setRowForm(row?: RowData | null) {
   Object.keys(rowForm).forEach((key) => delete rowForm[key]);
   for (const column of schemaStore.tableDetail?.columns || []) {
@@ -162,6 +327,8 @@ async function refreshDatabases() {
     schemaStore.databases = await listDatabases(connection.value!.connectionId);
     if (schemaStore.currentDatabase) {
       schemaStore.tables = await listTables(connection.value!.connectionId, schemaStore.currentDatabase);
+      schemaStore.views = await listViews(connection.value!.connectionId, schemaStore.currentDatabase);
+      await loadDatabaseObjects();
     }
   });
 }
@@ -171,6 +338,8 @@ async function chooseDatabase(databaseName: string) {
   await guarded(async () => {
     selectDatabase(databaseName);
     schemaStore.tables = await listTables(connection.value!.connectionId, databaseName);
+    schemaStore.views = await listViews(connection.value!.connectionId, databaseName);
+    await loadDatabaseObjects();
     activeTab.value = 'structure';
   });
 }
@@ -182,7 +351,13 @@ async function chooseTable(tableName: string) {
     schemaStore.tableDetail = await getTable(connection.value!.connectionId, schemaStore.currentDatabase, tableName);
     schemaStore.rows = await pageRows(connection.value!.connectionId, schemaStore.currentDatabase, tableName, 1, 20);
     activeTab.value = 'data';
+    currentIndexes.value = [];
   });
+}
+
+async function loadIndexes() {
+  if (!connection.value || !schemaStore.currentDatabase || !schemaStore.currentTable) return;
+  currentIndexes.value = await listIndexes(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable);
 }
 
 function openDatabaseDialog(mode: 'create' | 'edit') {
@@ -320,6 +495,81 @@ function removeColumn(index: number) {
   }
 }
 
+// ─── 视图管理 ────────────────────────────────
+
+function openViewDialog(mode: 'create' | 'edit') {
+  viewDialogMode.value = mode;
+  viewForm.viewName = '';
+  viewForm.viewDefinition = '';
+  viewForm.comment = '';
+  viewDialog.value = true;
+}
+
+async function submitView() {
+  if (!connection.value || !schemaStore.currentDatabase) return;
+  await guarded(async () => {
+    await createView(connection.value!.connectionId, schemaStore.currentDatabase, viewForm);
+    viewDialog.value = false;
+    schemaStore.views = await listViews(connection.value!.connectionId, schemaStore.currentDatabase);
+  }, '视图已创建');
+}
+
+async function removeView(viewName: string) {
+  if (!connection.value || !schemaStore.currentDatabase) return;
+  const confirmed = await askConfirm({
+    title: '删除视图',
+    description: `确认删除视图 ${viewName}？`,
+    confirmText: '确认删除'
+  });
+  if (!confirmed) return;
+  await guarded(async () => {
+    await dropView(connection.value!.connectionId, schemaStore.currentDatabase, viewName);
+    schemaStore.views = schemaStore.views.filter(v => v.name !== viewName);
+  }, '视图已删除');
+}
+
+// ─── 索引管理 ────────────────────────────────
+
+function openIndexDialog() {
+  if (!schemaStore.currentTable) return;
+  indexDialogMode.value = 'create';
+  indexForm.indexName = '';
+  indexForm.indexType = 'INDEX';
+  indexForm.unique = false;
+  indexForm.columnNames = schemaStore.tableDetail?.columns.map(c => c.name) || [];
+  indexDialog.value = true;
+}
+
+async function submitIndex() {
+  if (!connection.value || !schemaStore.currentDatabase || !schemaStore.currentTable) return;
+  await guarded(async () => {
+    await createIndex(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, indexForm);
+    indexDialog.value = false;
+  }, '索引已创建');
+}
+
+async function removeIndex(indexName: string) {
+  if (!connection.value || !schemaStore.currentDatabase || !schemaStore.currentTable) return;
+  const confirmed = await askConfirm({
+    title: '删除索引',
+    description: `确认删除索引 ${indexName}？`,
+    confirmText: '确认删除'
+  });
+  if (!confirmed) return;
+  await guarded(async () => {
+    await dropIndexApi(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, indexName);
+  }, '索引已删除');
+}
+
+function toggleIndexColumn(columnName: string) {
+  const idx = indexForm.columnNames.indexOf(columnName);
+  if (idx >= 0) {
+    indexForm.columnNames.splice(idx, 1);
+  } else {
+    indexForm.columnNames.push(columnName);
+  }
+}
+
 function displayValue(value: unknown) {
   if (value == null) return 'NULL';
   if (typeof value === 'object') return JSON.stringify(value);
@@ -340,6 +590,12 @@ onMounted(async () => {
     return;
   }
   await refreshDatabases();
+});
+
+watch(() => activeTab.value, async (val) => {
+  if (val === 'indexes' && schemaStore.currentTable && !currentIndexes.value.length) {
+    await loadIndexes();
+  }
 });
 </script>
 
@@ -392,19 +648,24 @@ onMounted(async () => {
               <span class="truncate">{{ database.name }}</span>
             </button>
 
-            <div v-if="database.name === schemaStore.currentDatabase" class="ml-7 mt-1 grid gap-1 border-l border-slate-200 pl-2">
-              <button
-                v-for="table in schemaStore.tables"
-                :key="table.name"
-                class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-slate-600 hover:bg-slate-100"
-                :class="{ 'bg-slate-900 text-white hover:bg-slate-900': table.name === schemaStore.currentTable }"
-                type="button"
-                @click="chooseTable(table.name)"
-              >
-                <Table2 :size="15" />
-                <span class="truncate">{{ table.name }}</span>
-              </button>
-              <p v-if="!schemaStore.tables.length" class="px-2 py-3 text-sm text-slate-400">当前库暂无表</p>
+            <div v-if="database.name === schemaStore.currentDatabase" class="ml-7 mt-1 grid gap-0.5 border-l border-slate-200 pl-2">
+              <!-- 表 -->
+              <FolderRow :dbName="database.name" folder="tables" :icon="Table2" label="表" :count="schemaStore.tables.length" :items="schemaStore.tables" itemKey="name" @select="chooseTable" />
+
+              <!-- 视图 -->
+              <FolderRow :dbName="database.name" folder="views" :icon="Braces" label="视图" :count="schemaStore.views.length" :items="schemaStore.views" itemKey="name" @select="(name: string) => { currentView = name; }" />
+
+              <!-- 存储过程 -->
+              <FolderRow :dbName="database.name" folder="procedures" :icon="Code" label="存储过程" :count="schemaStore.procedures.length" :items="schemaStore.procedures" itemKey="name" />
+
+              <!-- 函数 -->
+              <FolderRow :dbName="database.name" folder="functions" :icon="FileCode" label="函数" :count="schemaStore.functions.length" :items="schemaStore.functions" itemKey="name" />
+
+              <!-- 触发器 -->
+              <FolderRow :dbName="database.name" folder="triggers" :icon="Zap" label="触发器" :count="schemaStore.triggers.length" :items="schemaStore.triggers" itemKey="name" />
+
+              <!-- 事件 -->
+              <FolderRow :dbName="database.name" folder="events" :icon="Clock" label="事件" :count="schemaStore.events.length" :items="schemaStore.events" itemKey="name" />
             </div>
           </div>
         </div>
@@ -474,6 +735,10 @@ onMounted(async () => {
                 <button class="ui-button ui-button-primary" type="button" @click="resetTableForm(); tableDialog = true">
                   <CirclePlus />
                   创建表
+                </button>
+                <button class="ui-button ui-button-secondary" type="button" :disabled="!schemaStore.currentTable || loading" @click="openModifyDialog">
+                  <Pencil />
+                  修改表
                 </button>
                 <button class="ui-button ui-button-danger" type="button" :disabled="!schemaStore.currentTable" @click="removeTable">
                   <Trash2 />
@@ -566,6 +831,15 @@ onMounted(async () => {
                     <Rows3 />
                     表数据
                   </button>
+                  <button
+                    class="ui-button min-h-8 px-3"
+                    :class="activeTab === 'indexes' ? 'bg-white shadow-sm' : 'ui-button-ghost'"
+                    type="button"
+                    @click="activeTab = 'indexes'"
+                  >
+                    <Settings2 />
+                    索引
+                  </button>
                 </div>
               </div>
 
@@ -600,7 +874,7 @@ onMounted(async () => {
                   </table>
                 </div>
 
-                <div v-else class="grid gap-3">
+                <div v-else-if="activeTab === 'data'" class="grid gap-3">
                   <div v-if="schemaStore.currentTable && !hasPrimaryKey" class="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
                     <AlertTriangle class="mt-0.5 shrink-0" :size="18" />
                     <p class="text-sm">当前表没有主键，行级修改和删除已禁用。</p>
@@ -653,6 +927,126 @@ onMounted(async () => {
                     </button>
                   </div>
                 </div>
+
+                <div v-else-if="activeTab === 'indexes'" class="grid gap-3">
+                  <div class="flex items-center justify-between">
+                    <h3 class="font-semibold text-slate-950">索引列表</h3>
+                    <button class="ui-button ui-button-secondary" type="button" @click="openIndexDialog">
+                      <CirclePlus />
+                      创建索引
+                    </button>
+                  </div>
+                  <div class="ui-table-wrap">
+                    <table class="ui-table">
+                      <thead>
+                        <tr>
+                          <th>索引名</th>
+                          <th>类型</th>
+                          <th>字段</th>
+                          <th>顺序</th>
+                          <th>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="idx in currentIndexes" :key="idx.indexName + idx.ordinalPosition">
+                          <td class="font-semibold text-slate-950">{{ idx.indexName }}</td>
+                          <td>
+                            <span class="ui-badge" :class="{
+                              'ui-badge-primary': idx.indexType === 'PRIMARY',
+                              'ui-badge-warning': idx.indexType === 'UNIQUE'
+                            }">{{ idx.indexType }}</span>
+                          </td>
+                          <td>{{ idx.columnName }}</td>
+                          <td>{{ idx.ordinalPosition }}</td>
+                          <td>
+                            <button class="ui-button ui-button-link text-red-600" type="button" @click="removeIndex(idx.indexName)">
+                              删除
+                            </button>
+                          </td>
+                        </tr>
+                        <tr v-if="!currentIndexes.length">
+                          <td colspan="5" class="text-center text-slate-500">暂无索引</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 视图管理 -->
+          <section v-if="activeSubTab === 'views'" class="ui-card overflow-hidden">
+            <div class="flex items-center justify-between gap-4 border-b border-slate-200 p-4">
+              <div class="min-w-0">
+                <h2 class="truncate text-lg font-semibold text-slate-950">视图管理</h2>
+                <p class="mt-1 text-sm text-slate-500">创建、查看和删除数据库视图</p>
+              </div>
+              <button class="ui-button ui-button-primary" type="button" @click="openViewDialog('create')">
+                <CirclePlus />
+                创建视图
+              </button>
+            </div>
+            <div v-if="!currentView" class="p-4">
+              <div class="ui-table-wrap max-h-[400px]">
+                <table class="ui-table">
+                  <thead>
+                    <tr>
+                      <th>视图名</th>
+                      <th>定义</th>
+                      <th>备注</th>
+                      <th>字符集</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="view in schemaStore.views" :key="view.name">
+                      <td class="font-semibold text-teal-700">{{ view.name }}</td>
+                      <td class="truncate-cell max-w-[300px]">{{ view.definition }}</td>
+                      <td class="truncate-cell">{{ view.comment || '-' }}</td>
+                      <td>{{ view.characterSetName }}</td>
+                      <td>
+                        <button class="ui-button ui-button-link" type="button" @click="currentView = view.name">
+                          查看
+                        </button>
+                        <button class="ui-button ui-button-link text-red-600" type="button" @click="removeView(view.name)">
+                          删除
+                        </button>
+                      </td>
+                    </tr>
+                    <tr v-if="!schemaStore.views.length">
+                      <td colspan="5" class="text-center text-slate-500">暂无视图</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div v-else class="p-4">
+              <div class="flex items-center justify-between mb-4">
+                <h3 class="font-semibold text-slate-950">{{ currentView }}</h3>
+                <button class="ui-button ui-button-secondary" type="button" @click="currentView = ''">
+                  返回列表
+                </button>
+              </div>
+              <div class="ui-table-wrap">
+                <table class="ui-table">
+                  <thead>
+                    <tr>
+                      <th>属性</th>
+                      <th>值</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="view in schemaStore.views.filter(v => v.name === currentView)" :key="view.name">
+                      <td class="font-semibold text-slate-950">定义</td>
+                      <td><code class="rounded bg-slate-100 px-2 py-1 text-xs whitespace-pre-wrap">{{ view.definition }}</code></td>
+                    </tr>
+                    <tr v-for="view in schemaStore.views.filter(v => v.name === currentView)" :key="view.name + '-comment'">
+                      <td class="font-semibold text-slate-950">备注</td>
+                      <td>{{ view.comment || '-' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
           </section>
@@ -782,6 +1176,174 @@ onMounted(async () => {
           <button class="ui-button ui-button-secondary" type="button" @click="tableDialog = false">取消</button>
           <button class="ui-button ui-button-primary" type="button" :disabled="loading" @click="submitTable">
             <Braces />
+            创建
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <div v-if="modifyDialog" class="app-dialog-backdrop" role="dialog" aria-modal="true">
+      <section class="app-dialog app-dialog-lg">
+        <div class="flex items-center justify-between border-b border-slate-200 p-5">
+          <div>
+            <h2 class="text-lg font-semibold text-slate-950">修改表结构</h2>
+            <p class="mt-1 text-sm text-slate-500">编辑字段、表名和备注，变更将自动对比</p>
+          </div>
+          <button class="ui-button ui-button-ghost" type="button" aria-label="关闭" @click="modifyDialog = false">
+            <X />
+          </button>
+        </div>
+        <div class="grid gap-4 p-5">
+          <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]">
+            <div>
+              <label class="ui-label" for="modify-table-name">表名</label>
+              <input id="modify-table-name" v-model.trim="modifyForm.tableName" class="ui-input" />
+            </div>
+            <div>
+              <label class="ui-label" for="modify-table-comment">表备注</label>
+              <input id="modify-table-comment" v-model.trim="modifyForm.comment" class="ui-input" />
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="font-semibold text-slate-950">字段设计</h3>
+            <button class="ui-button ui-button-secondary" type="button" @click="addModifyColumn">
+              <CirclePlus />
+              添加字段
+            </button>
+          </div>
+
+          <div class="ui-table-wrap max-h-[440px]">
+            <table class="ui-table min-w-[1040px]">
+              <thead>
+                <tr>
+                  <th>字段名</th>
+                  <th>类型</th>
+                  <th>长度</th>
+                  <th>精度</th>
+                  <th>小数</th>
+                  <th>主键</th>
+                  <th>自增</th>
+                  <th>可空</th>
+                  <th>默认值</th>
+                  <th>备注</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(column, index) in modifyForm.columns" :key="index">
+                  <td><input v-model.trim="column.name" class="ui-input" /></td>
+                  <td>
+                    <select v-model="column.dataType" class="ui-select">
+                      <option v-for="type in typeOptions" :key="type" :value="type">{{ type }}</option>
+                    </select>
+                  </td>
+                  <td><input v-model.number="column.length" class="ui-input" type="number" min="1" /></td>
+                  <td><input v-model.number="column.precision" class="ui-input" type="number" min="1" /></td>
+                  <td><input v-model.number="column.scale" class="ui-input" type="number" min="0" /></td>
+                  <td class="text-center"><input v-model="column.primaryKey" type="checkbox" /></td>
+                  <td class="text-center"><input v-model="column.autoIncrement" type="checkbox" /></td>
+                  <td class="text-center"><input v-model="column.nullable" type="checkbox" /></td>
+                  <td><input v-model.trim="column.defaultValue" class="ui-input" /></td>
+                  <td><input v-model.trim="column.comment" class="ui-input" /></td>
+                  <td>
+                    <button class="ui-button ui-button-link text-red-600" type="button" :disabled="modifyForm.columns.length <= 1" @click="removeModifyColumn(index)">
+                      删除
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-slate-200 p-4">
+          <button class="ui-button ui-button-secondary" type="button" @click="modifyDialog = false">取消</button>
+          <button class="ui-button ui-button-primary" type="button" :disabled="loading" @click="submitModify">
+            <Save />
+            保存
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 创建视图弹窗 -->
+    <div v-if="viewDialog" class="app-dialog-backdrop" role="dialog" aria-modal="true">
+      <section class="app-dialog">
+        <div class="flex items-center justify-between border-b border-slate-200 p-5">
+          <div>
+            <h2 class="text-lg font-semibold text-slate-950">创建视图</h2>
+            <p class="mt-1 text-sm text-slate-500">基于 SELECT 语句创建视图</p>
+          </div>
+          <button class="ui-button ui-button-ghost" type="button" aria-label="关闭" @click="viewDialog = false">
+            <X />
+          </button>
+        </div>
+        <div class="grid gap-4 p-5">
+          <div>
+            <label class="ui-label" for="view-name">视图名</label>
+            <input id="view-name" v-model.trim="viewForm.viewName" class="ui-input" />
+          </div>
+          <div>
+            <label class="ui-label" for="view-definition">视图定义（SELECT 语句）</label>
+            <textarea id="view-definition" v-model.trim="viewForm.viewDefinition" class="ui-input ui-input-textarea" rows="6" placeholder="SELECT * FROM table WHERE ..."></textarea>
+          </div>
+          <div>
+            <label class="ui-label" for="view-comment">备注</label>
+            <input id="view-comment" v-model.trim="viewForm.comment" class="ui-input" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-slate-200 p-4">
+          <button class="ui-button ui-button-secondary" type="button" @click="viewDialog = false">取消</button>
+          <button class="ui-button ui-button-primary" type="button" :disabled="loading" @click="submitView">
+            <Save />
+            创建
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 创建索引弹窗 -->
+    <div v-if="indexDialog" class="app-dialog-backdrop" role="dialog" aria-modal="true">
+      <section class="app-dialog">
+        <div class="flex items-center justify-between border-b border-slate-200 p-5">
+          <div>
+            <h2 class="text-lg font-semibold text-slate-950">创建索引</h2>
+            <p class="mt-1 text-sm text-slate-500">为当前表创建索引</p>
+          </div>
+          <button class="ui-button ui-button-ghost" type="button" aria-label="关闭" @click="indexDialog = false">
+            <X />
+          </button>
+        </div>
+        <div class="grid gap-4 p-5">
+          <div>
+            <label class="ui-label" for="index-name">索引名</label>
+            <input id="index-name" v-model.trim="indexForm.indexName" class="ui-input" />
+          </div>
+          <div>
+            <label class="ui-label" for="index-type">索引类型</label>
+            <select id="index-type" v-model="indexForm.indexType" class="ui-select">
+              <option value="INDEX">普通索引</option>
+              <option value="UNIQUE">唯一索引</option>
+              <option value="FULLTEXT">全文索引</option>
+            </select>
+          </div>
+          <div>
+            <label class="ui-label">索引字段</label>
+            <div class="flex flex-wrap gap-2">
+              <button v-for="col in (schemaStore.tableDetail?.columns || [])" :key="col.name"
+                class="ui-button"
+                :class="indexForm.columnNames.includes(col.name) ? 'ui-button-primary' : 'ui-button-secondary'"
+                type="button"
+                @click="toggleIndexColumn(col.name)">
+                {{ col.name }}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-slate-200 p-4">
+          <button class="ui-button ui-button-secondary" type="button" @click="indexDialog = false">取消</button>
+          <button class="ui-button ui-button-primary" type="button" :disabled="loading || !indexForm.columnNames.length" @click="submitIndex">
+            <Save />
             创建
           </button>
         </div>

@@ -6,6 +6,7 @@ import java.util.Locale;
 
 public enum DbType {
     MYSQL,
+    SQL_SERVER,
     DM;
 
     public static DbType parseSupported(String value) {

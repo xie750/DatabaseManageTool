@@ -16,3 +16,19 @@ export function updateDatabase(connectionId: string, databaseName: string, data:
 export function dropDatabase(connectionId: string, databaseName: string) {
   return unwrap<void>(request.delete(`/connections/${connectionId}/databases/${databaseName}`, { params: { confirm: true } }));
 }
+
+export function listProcedures(connectionId: string, databaseName: string) {
+  return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/procedures`));
+}
+
+export function listFunctions(connectionId: string, databaseName: string) {
+  return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/functions`));
+}
+
+export function listTriggers(connectionId: string, databaseName: string) {
+  return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/triggers`));
+}
+
+export function listEvents(connectionId: string, databaseName: string) {
+  return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/events`));
+}

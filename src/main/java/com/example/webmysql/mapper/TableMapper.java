@@ -23,4 +23,13 @@ public interface TableMapper {
                           @Param("comment") String comment);
 
     int dropTable(@Param("fullTableName") String safeFullTableName);
+
+    int addColumn(@Param("fullTableName") String safeFullTableName,
+                  @Param("columnSql") String safeColumnSql);
+
+    int dropColumn(@Param("fullTableName") String safeFullTableName,
+                   @Param("columnName") String safeColumnName);
+
+    int modifyColumn(@Param("fullTableName") String safeFullTableName,
+                     @Param("columnSql") String safeColumnSql);
 }

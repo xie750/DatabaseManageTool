@@ -5,6 +5,8 @@ import com.example.webmysql.db.ConnectionContext;
 import com.example.webmysql.db.ConnectionRegistry;
 import com.example.webmysql.dto.table.ColumnDefinition;
 import com.example.webmysql.dto.table.CreateTableRequest;
+import com.example.webmysql.dto.table.TableOperation;
+import com.example.webmysql.dto.table.TableOperationType;
 import com.example.webmysql.dto.table.UpdateTableRequest;
 import com.example.webmysql.security.MysqlTypeValidator;
 import com.example.webmysql.security.SqlIdentifierValidator;
@@ -59,10 +61,60 @@ public class TableServiceImpl implements TableService {
         requireConfirm(request.getConfirm());
         ConnectionContext context = registry.require(connectionId);
         validateSchemaAndTable(databaseName, tableName);
-        if (request.getNewTableName() != null && !request.getNewTableName().isBlank()) {
-            SqlIdentifierValidator.validate(request.getNewTableName(), "新表名");
+
+        if (request.getOperations() == null || request.getOperations().isEmpty()) {
+            throw new BizException("至少需要包含一个修改操作");
         }
+
+        // 校验每个操作的参数
+        for (TableOperation op : request.getOperations()) {
+            validateOperation(op);
+        }
+
         context.getAdapter().updateTable(context, databaseName, tableName, request);
+    }
+
+    private void validateOperation(TableOperation op) {
+        if (op.getType() == null) {
+            throw new BizException("操作类型不能为空");
+        }
+        ColumnDefinition col = op.getColumn();
+
+        switch (op.getType()) {
+            case ADD_COLUMN -> {
+                requireColumnName(col, "新增字段");
+                requireDataType(col, "新增字段");
+            }
+            case DROP_COLUMN -> {
+                requireColumnName(col, "删除字段");
+            }
+            case MODIFY_COLUMN -> {
+                requireColumnName(col, "修改字段");
+                requireDataType(col, "修改字段");
+            }
+            case RENAME_TABLE -> {
+                requireColumnName(col, "新表名");
+                SqlIdentifierValidator.validate(col.getName(), "新表名");
+            }
+            case SET_COMMENT -> {
+                if (col == null || col.getComment() == null || col.getComment().isBlank()) {
+                    throw new BizException("SET_COMMENT 操作需要提供 comment 字段");
+                }
+            }
+        }
+    }
+
+    private void requireColumnName(ColumnDefinition col, String label) {
+        if (col == null || col.getName() == null || col.getName().isBlank()) {
+            throw new BizException(label + "需要指定字段名（column.name）");
+        }
+        SqlIdentifierValidator.validate(col.getName(), label);
+    }
+
+    private void requireDataType(ColumnDefinition col, String label) {
+        if (col.getDataType() == null || col.getDataType().isBlank()) {
+            throw new BizException(label + "需要指定字段类型（column.dataType）");
+        }
     }
 
     @Override
