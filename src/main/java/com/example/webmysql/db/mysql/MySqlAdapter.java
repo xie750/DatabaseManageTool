@@ -14,8 +14,10 @@ import com.example.webmysql.dto.table.TableOperationType;
 import com.example.webmysql.dto.table.UpdateTableRequest;
 import com.example.webmysql.mapper.DataMapper;
 import com.example.webmysql.mapper.DatabaseMapper;
+import com.example.webmysql.mapper.IndexMapper;
 import com.example.webmysql.mapper.MetadataMapper;
 import com.example.webmysql.mapper.TableMapper;
+import com.example.webmysql.mapper.ViewMapper;
 import com.example.webmysql.vo.ColumnVO;
 import com.example.webmysql.vo.DatabaseVO;
 import com.example.webmysql.vo.IndexVO;
@@ -250,28 +252,19 @@ public class MySqlAdapter implements DbAdapter {
 
     @Override
     public List<ViewVO> listViews(ConnectionContext context, String schemaName) {
-        String sql = "SELECT TABLE_NAME AS name, VIEW_DEFINITION AS definition, "
-                   + "TABLE_COMMENT AS comment "
-                   + "FROM information_schema.VIEWS "
-                   + "WHERE TABLE_SCHEMA = '" + schemaName.replace("'", "''") + "'";
-        return jdbcQuery(context, sql, rs -> {
-            ViewVO vo = new ViewVO();
-            vo.setName(rs.getString("name"));
-            vo.setDefinition(rs.getString("definition"));
-            vo.setComment(rs.getString("comment"));
-            return vo;
-        });
+        return withMapper(context, ViewMapper.class, mapper -> mapper.listViews(schemaName));
     }
 
     @Override
     public String createView(ConnectionContext context, String schemaName, String viewName,
                              String viewDefinition, String comment) {
         String fullName = dialect.fullTableName(schemaName, viewName);
-        String sql = "CREATE OR REPLACE VIEW " + fullName + " AS " + viewDefinition;
-        if (comment != null && !comment.isBlank()) {
-            sql += " /* " + comment.replace("*/", "* /") + " */";
-        }
-        return jdbcUpdate(context, sql);
+        String safeComment = (comment != null && !comment.isBlank())
+                ? "/* " + comment.replace("*/", "* /") + " */"
+                : null;
+        int affected = withMapper(context, ViewMapper.class,
+                mapper -> mapper.createView(fullName, viewDefinition, safeComment));
+        return "操作成功，影响 " + affected + " 行";
     }
 
     @Override
@@ -280,24 +273,20 @@ public class MySqlAdapter implements DbAdapter {
             throw new BizException("请确认后再执行该操作");
         }
         String fullName = dialect.fullTableName(schemaName, viewName);
-        String sql = "DROP VIEW " + fullName;
-        jdbcUpdate(context, sql);
+        withMapper(context, ViewMapper.class, mapper -> mapper.dropView(fullName));
     }
 
     // ─── 索引管理 ────────────────────────────────
 
     @Override
     public List<IndexVO> listIndexes(ConnectionContext context, String schemaName, String tableName) {
-        String sql = "SHOW INDEX FROM " + dialect.fullTableName(schemaName, tableName);
-        return jdbcQuery(context, sql, rs -> {
-            IndexVO vo = new IndexVO();
-            vo.setIndexName(rs.getString("Key_name"));
-            vo.setIndexType(mapIndexType(rs.getString("Key_name"), rs.getString("Non_unique")));
-            vo.setColumnName(rs.getString("Column_name"));
-            vo.setOrdinalPosition(rs.getInt("Seq_in_index"));
-            vo.setUnique(!"0".equals(rs.getString("Non_unique")));
-            return vo;
-        });
+        String fullName = dialect.fullTableName(schemaName, tableName);
+        List<IndexVO> indexes = withMapper(context, IndexMapper.class,
+                mapper -> mapper.listIndexes(fullName));
+        for (IndexVO index : indexes) {
+            index.setIndexType(mapIndexType(index.getIndexName(), index.getUnique()));
+        }
+        return indexes;
     }
 
     @Override
@@ -307,19 +296,9 @@ public class MySqlAdapter implements DbAdapter {
         String quotedColumns = columnNames.stream()
                 .map(dialect::quoteIdentifier)
                 .collect(Collectors.joining(", "));
-
-        String sql;
-        if ("FULLTEXT".equalsIgnoreCase(indexType)) {
-            sql = "CREATE FULLTEXT INDEX " + dialect.quoteIdentifier(indexName)
-                + " ON " + fullTableName + " (" + quotedColumns + ")";
-        } else if (unique) {
-            sql = "CREATE UNIQUE INDEX " + dialect.quoteIdentifier(indexName)
-                + " ON " + fullTableName + " (" + quotedColumns + ")";
-        } else {
-            sql = "CREATE INDEX " + dialect.quoteIdentifier(indexName)
-                + " ON " + fullTableName + " (" + quotedColumns + ")";
-        }
-        jdbcUpdate(context, sql);
+        String quotedIndexName = dialect.quoteIdentifier(indexName);
+        withMapper(context, IndexMapper.class, mapper ->
+                mapper.createIndex(quotedIndexName, fullTableName, quotedColumns, indexType, unique));
     }
 
     @Override
@@ -329,8 +308,18 @@ public class MySqlAdapter implements DbAdapter {
             throw new BizException("请确认后再执行该操作");
         }
         String fullTableName = dialect.fullTableName(schemaName, tableName);
-        String sql = "DROP INDEX " + dialect.quoteIdentifier(indexName) + " ON " + fullTableName;
-        jdbcUpdate(context, sql);
+        String quotedIndexName = dialect.quoteIdentifier(indexName);
+        withMapper(context, IndexMapper.class, mapper -> mapper.dropIndex(quotedIndexName, fullTableName));
+    }
+
+    private String mapIndexType(String keyName, boolean unique) {
+        if ("PRIMARY".equalsIgnoreCase(keyName)) {
+            return "PRIMARY";
+        }
+        if (!unique) {
+            return "UNIQUE";
+        }
+        return "INDEX";
     }
 
     // ─── 内部 JDBC 工具方法 ──────────────────────
@@ -347,26 +336,6 @@ public class MySqlAdapter implements DbAdapter {
             throw new BizException("数据库查询失败：" + ex.getMessage());
         }
         return results;
-    }
-
-    private String jdbcUpdate(ConnectionContext context, String sql) {
-        try (Connection conn = context.getDataSource().getConnection();
-             Statement stmt = conn.createStatement()) {
-            int affected = stmt.executeUpdate(sql);
-            return "操作成功，影响 " + affected + " 行";
-        } catch (SQLException ex) {
-            throw new BizException("操作失败：" + ex.getMessage());
-        }
-    }
-
-    private String mapIndexType(String keyName, String nonUnique) {
-        if ("PRIMARY".equalsIgnoreCase(keyName)) {
-            return "PRIMARY";
-        }
-        if (!"0".equals(nonUnique)) {
-            return "UNIQUE";
-        }
-        return "INDEX";
     }
 
     // ─── 数据库对象浏览（只读展示） ──────────────

@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue';
+import * as monaco from 'monaco-editor';
+import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
+
+const props = defineProps<{
+  modelValue: string;
+  connectionId: string;
+}>();
+
+const emit = defineEmits<{
+  'update:modelValue': [value: string];
+  'execute': [sql: string];
+}>();
+
+const editorContainer = ref<HTMLDivElement | null>(null);
+let editor: monaco.editor.IStandaloneCodeEditor | null = null;
+
+(self as unknown as { MonacoEnvironment?: monaco.Environment }).MonacoEnvironment = {
+  getWorker() {
+    return new EditorWorker() as Worker;
+  },
+};
+
+onMounted(() => {
+  if (!editorContainer.value) return;
+
+  editor = monaco.editor.create(editorContainer.value, {
+    value: props.modelValue,
+    language: 'sql',
+    theme: 'vs',
+    fontSize: 14,
+    fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
+    lineNumbers: 'on',
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    automaticLayout: true,
+    padding: { top: 12 },
+    roundedSelection: true,
+    cursorBlinking: 'smooth',
+    cursorSmoothCaretAnimation: 'on',
+    smoothScrolling: true,
+    tabSize: 2,
+    wordWrap: 'on',
+    folding: true,
+    renderLineHighlight: 'all',
+    suggest: {
+      showKeywords: true,
+      showFunctions: true,
+    },
+  });
+
+  editor.onDidChangeModelContent(() => {
+    emit('update:modelValue', editor!.getValue());
+  });
+
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+    const sql = editor!.getValue().trim();
+    if (sql) {
+      emit('execute', sql);
+    }
+  });
+});
+
+watch(() => props.modelValue, (newVal) => {
+  if (editor && newVal !== editor.getValue()) {
+    editor.setValue(newVal);
+  }
+});
+</script>
+
+<template>
+  <div ref="editorContainer" class="sql-editor-container"></div>
+</template>
+
+<style scoped>
+.sql-editor-container {
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+</style>

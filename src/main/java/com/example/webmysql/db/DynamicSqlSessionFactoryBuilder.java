@@ -18,7 +18,7 @@ public class DynamicSqlSessionFactoryBuilder {
         bean.setMapperLocations(resolver.getResources("classpath*:mapper/**/*.xml"));
 
         org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration();
-        configuration.setMapUnderscoreToCamelCase(false);
+        configuration.setMapUnderscoreToCamelCase(true);
         configuration.setJdbcTypeForNull(JdbcType.NULL);
         configuration.setLocalCacheScope(LocalCacheScope.STATEMENT);
         bean.setConfiguration(configuration);

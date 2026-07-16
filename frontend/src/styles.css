@@ -1,6 +1,11 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
 :root {
   --background: #f6f8fb;
   --foreground: #101828;
@@ -331,17 +336,131 @@ button:disabled {
   width: min(100%, 1120px);
 }
 
+/* =========================================================
+   Toast 通知 — shadcn-vue 风格
+   ========================================================= */
+
 .app-toast {
   position: fixed;
   right: 18px;
   bottom: 18px;
   z-index: 80;
-  max-width: min(420px, calc(100vw - 32px));
-  border: 1px solid var(--border);
+  display: grid;
+  width: min(400px, calc(100vw - 32px));
   border-radius: var(--radius);
-  padding: 12px 14px;
+  padding: 0;
   background: var(--card);
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.16);
+  box-shadow:
+    0 4px  6px -1px rgba(15, 23, 42, 0.05),
+    0 12px 24px -4px rgba(15, 23, 42, 0.10);
+  overflow: hidden;
+  transform: translateX(120%);
+  animation: toast-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 左侧彩色条 — 取代 uniform border */
+.app-toast::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 4px;
+  flex-shrink: 0;
+  background: var(--toast-accent, #3b82f6);
+}
+
+.app-toast.is-success::before { --toast-accent: #10b981; }
+.app-toast.is-error::before   { --toast-accent: #ef4444; }
+.app-toast.is-info::before    { --toast-accent: #3b82f6; }
+
+/* 离场动画 */
+.app-toast.is-leaving {
+  animation: toast-out 0.28s ease-in forwards;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateX(120%); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes toast-out {
+  from { opacity: 1; transform: translateX(0); }
+  to   { opacity: 0; transform: translateX(80%); }
+}
+
+/* 内部布局 */
+.app-toast-inner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px 14px 20px;
+}
+
+/* 图标区域 */
+.app-toast-icon {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+.app-toast-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.app-toast.is-success .app-toast-icon { color: #10b981; }
+.app-toast.is-error   .app-toast-icon { color: #ef4444; }
+.app-toast.is-info    .app-toast-icon { color: #3b82f6; }
+
+/* 文字区 */
+.app-toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.app-toast-title {
+  font-weight: 650;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--foreground);
+  letter-spacing: -0.01em;
+}
+.app-toast-message {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+/* 关闭按钮 */
+.app-toast-close {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  margin-top: -2px;
+  margin-right: -4px;
+  color: #94a3b8;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.app-toast-close:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.app-toast-close:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.app-toast-close svg {
+  width: 16px;
+  height: 16px;
 }
 
 .truncate-cell {

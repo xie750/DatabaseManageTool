@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.IndexMapper">
+
+    <select id="listIndexes" resultMap="indexResult">
+        SHOW INDEX FROM ${fullTableName}
+    </select>
+
+    <resultMap id="indexResult" type="com.example.webmysql.vo.IndexVO">
+        <result property="indexName" column="Key_name"/>
+        <result property="columnName" column="Column_name"/>
+        <result property="ordinalPosition" column="Seq_in_index"/>
+        <result property="unique" column="Non_unique"
+                javaType="boolean"
+                typeHandler="org.apache.ibatis.type.BooleanTypeHandler"/>
+    </resultMap>
+
+    <update id="createIndex">
+        <choose>
+            <when test="indexType != null and indexType.toUpperCase() == 'FULLTEXT'">
+                CREATE FULLTEXT INDEX ${indexName} ON ${fullTableName} (${quotedColumns})
+            </when>
+            <when test="unique">
+                CREATE UNIQUE INDEX ${indexName} ON ${fullTableName} (${quotedColumns})
+            </when>
+            <otherwise>
+                CREATE INDEX ${indexName} ON ${fullTableName} (${quotedColumns})
+            </otherwise>
+        </choose>
+    </update>
+
+    <update id="dropIndex">
+        DROP INDEX ${indexName} ON ${fullTableName}
+    </update>
+
+</mapper>

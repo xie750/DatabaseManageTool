@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   AlertTriangle,
   Braces,
+  CheckCircle2,
   ChevronRight,
   CirclePlus,
   Clock,
@@ -12,8 +13,12 @@ import {
   Database,
   FileCode,
   FolderOpen,
+  Info,
   LogOut,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
+  Play,
   RefreshCcw,
   Rows3,
   Save,
@@ -21,6 +26,7 @@ import {
   Table2,
   Trash2,
   X,
+  XCircle,
   Zap
 } from 'lucide-vue-next';
 import { closeConnection } from '../api/connection';
@@ -29,9 +35,13 @@ import { createTable, dropTable, getTable, listTables, updateTable } from '../ap
 import { createView, dropView, listViews } from '../api/views';
 import { createIndex, dropIndex as dropIndexApi, listIndexes } from '../api/indexes';
 import { deleteRow, insertRow, pageRows, updateRow } from '../api/data';
+import { executeSql, type SqlExecuteRequest, type SqlExecuteResponse } from '../api/sql';
 import { connectionStore, setConnection } from '../stores/connectionStore';
 import { schemaStore, selectDatabase, selectTable, folderState } from '../stores/schemaStore';
 import FolderRow from '../components/tree/FolderRow.vue';
+import SqlEditor from '../components/sql/SqlEditor.vue';
+import SqlHistoryPanel from '../components/sql/SqlHistoryPanel.vue';
+import SqlResultPanel from '../components/sql/SqlResultPanel.vue';
 import type { ColumnDefinition, CreateTableRequest, TableOperation } from '../types/table';
 import { TableOperationType } from '../types/table';
 import type { RowData } from '../types/data';
@@ -40,7 +50,9 @@ type ToastKind = 'success' | 'error' | 'info';
 type ConfirmVariant = 'danger' | 'default';
 
 const router = useRouter();
+const route = useRoute();
 const loading = ref(false);
+const activeWorkbench = ref<'objects' | 'sql'>('objects');
 const activeTab = ref<'structure' | 'data' | 'indexes'>('structure');
 const databaseDialog = ref(false);
 const databaseDialogMode = ref<'create' | 'edit'>('create');
@@ -62,6 +74,10 @@ const indexForm = reactive({ indexName: '', indexType: 'INDEX', unique: false, c
 const activeSubTab = ref<'tables' | 'views'>('tables');
 const currentView = ref<string>('');
 const currentIndexes = ref<import('../types/index').IndexVO[]>([]);
+const sqlInput = ref('');
+const sqlResult = ref<SqlExecuteResponse | null>(null);
+const sqlExecuting = ref(false);
+const showSqlHistory = ref(!window.matchMedia('(max-width: 768px)').matches);
 
 function toggleFolder(dbName: string, folder: 'tables' | 'views' | 'procedures' | 'functions' | 'triggers' | 'events') {
   if (!folderState[dbName]) {
@@ -96,6 +112,7 @@ const toast = reactive({
   title: '',
   message: ''
 });
+const toastKey = ref(0);
 
 const confirmDialog = reactive({
   open: false,
@@ -133,18 +150,63 @@ const hasPrimaryKey = computed(() => Boolean(primaryKey.value));
 
 const currentObjectLabel = computed(() => schemaStore.currentTable || schemaStore.currentDatabase || '未选择');
 const tableRows = computed(() => schemaStore.rows.records);
+const sqlConnectionLabel = computed(() => {
+  if (!connection.value) return '未连接';
+  return `${connection.value.host}:${connection.value.port}/${schemaStore.currentDatabase || '未选择库'}`;
+});
 
 let toastTimer: number | undefined;
 
 function showToast(kind: ToastKind, title: string, message = '') {
+  window.clearTimeout(toastTimer);
   toast.show = true;
   toast.kind = kind;
   toast.title = title;
   toast.message = message;
-  window.clearTimeout(toastTimer);
+  toastKey.value++;
   toastTimer = window.setTimeout(() => {
     toast.show = false;
   }, 3600);
+}
+
+function buildDefaultSql() {
+  if (schemaStore.currentDatabase && schemaStore.currentTable) {
+    return `SELECT * FROM \`${schemaStore.currentDatabase}\`.\`${schemaStore.currentTable}\` LIMIT 20;`;
+  }
+  if (schemaStore.currentDatabase) {
+    return `SELECT * FROM \`${schemaStore.currentDatabase}\`.\`table_name\` LIMIT 20;`;
+  }
+  return 'SELECT 1;';
+}
+
+function openSqlWorkbench() {
+  activeWorkbench.value = 'sql';
+  if (!sqlInput.value.trim()) {
+    sqlInput.value = buildDefaultSql();
+  }
+}
+
+function loadSqlFromHistory(sql: string) {
+  sqlInput.value = sql;
+}
+
+async function executeWorkbenchSql(sql?: string) {
+  if (!connection.value) return;
+  const statement = (sql ?? sqlInput.value).trim();
+  if (!statement) return;
+  sqlInput.value = statement;
+  sqlExecuting.value = true;
+  try {
+    const request: SqlExecuteRequest = {
+      sql: statement,
+      databaseName: schemaStore.currentDatabase || undefined
+    };
+    sqlResult.value = await executeSql(connection.value.connectionId, request);
+  } catch (error) {
+    showToast('error', 'SQL 执行失败', (error as Error).message);
+  } finally {
+    sqlExecuting.value = false;
+  }
 }
 
 function askConfirm(options: {
@@ -590,6 +652,15 @@ onMounted(async () => {
     return;
   }
   await refreshDatabases();
+  if (route.query.panel === 'sql') {
+    openSqlWorkbench();
+  }
+});
+
+watch(() => route.query.panel, (panel) => {
+  if (panel === 'sql') {
+    openSqlWorkbench();
+  }
 });
 
 watch(() => activeTab.value, async (val) => {
@@ -600,7 +671,7 @@ watch(() => activeTab.value, async (val) => {
 </script>
 
 <template>
-  <main class="grid min-h-dvh grid-cols-[300px_minmax(0,1fr)] bg-slate-50 max-lg:grid-cols-1">
+  <main class="grid min-h-dvh grid-cols-[280px_minmax(0,1fr)] bg-slate-50 max-lg:grid-cols-1">
     <aside class="flex min-h-dvh flex-col border-r border-slate-200 bg-white max-lg:min-h-0 max-lg:border-b max-lg:border-r-0">
       <div class="flex h-[72px] items-center gap-3 border-b border-slate-200 px-4">
         <div class="grid h-10 w-10 place-items-center rounded-lg bg-teal-50 text-teal-700">
@@ -672,7 +743,7 @@ watch(() => activeTab.value, async (val) => {
       </div>
     </aside>
 
-    <section class="min-w-0">
+    <section class="flex min-h-dvh min-w-0 flex-col">
       <header class="sticky top-0 z-20 flex min-h-[72px] items-center justify-between gap-4 border-b border-slate-200 bg-white/92 px-5 backdrop-blur max-md:flex-col max-md:items-start max-md:py-4">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2 text-sm text-slate-500">
@@ -686,13 +757,35 @@ watch(() => activeTab.value, async (val) => {
           </div>
           <p class="mt-1 text-xs text-slate-500">{{ connection?.username }} · MySQL Console</p>
         </div>
-        <button class="ui-button ui-button-secondary" type="button" @click="logout">
-          <LogOut />
-          断开连接
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">
+            <button
+              class="ui-button min-h-8 px-3"
+              :class="activeWorkbench === 'objects' ? 'bg-white shadow-sm' : 'ui-button-ghost'"
+              type="button"
+              @click="activeWorkbench = 'objects'"
+            >
+              <Database />
+              对象浏览
+            </button>
+            <button
+              class="ui-button min-h-8 px-3"
+              :class="activeWorkbench === 'sql' ? 'bg-white shadow-sm' : 'ui-button-ghost'"
+              type="button"
+              @click="openSqlWorkbench"
+            >
+              <Code />
+              SQL 编辑器
+            </button>
+          </div>
+          <button class="ui-button ui-button-secondary" type="button" @click="logout">
+            <LogOut />
+            断开连接
+          </button>
+        </div>
       </header>
 
-      <div class="grid gap-4 p-5">
+      <div v-if="activeWorkbench === 'objects'" class="grid gap-4 p-5">
         <div class="grid gap-3 md:grid-cols-3">
           <div class="ui-panel p-4">
             <p class="text-sm text-slate-500">数据库</p>
@@ -724,6 +817,10 @@ watch(() => activeTab.value, async (val) => {
                 <p class="mt-1 text-sm text-slate-500">数据库配置与表管理</p>
               </div>
               <div class="flex flex-wrap gap-2">
+                <button class="ui-button ui-button-primary" type="button" @click="openSqlWorkbench">
+                  <Code />
+                  SQL 查询
+                </button>
                 <button class="ui-button ui-button-secondary" type="button" @click="openDatabaseDialog('edit')">
                   <Settings2 />
                   库配置
@@ -1051,6 +1148,55 @@ watch(() => activeTab.value, async (val) => {
             </div>
           </section>
         </template>
+      </div>
+
+      <div v-else class="flex min-h-0 flex-1 flex-col">
+        <div class="flex min-h-12 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 max-md:flex-col max-md:items-start max-md:py-3">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="text-base font-semibold text-slate-950">SQL 编辑器</h1>
+              <span class="ui-badge">{{ sqlConnectionLabel }}</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">编辑区在右侧工作区内，左侧对象树保持可见，便于参照库表。</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button class="ui-button ui-button-secondary" type="button" @click="showSqlHistory = !showSqlHistory">
+              <PanelRightOpen v-if="!showSqlHistory" />
+              <PanelRightClose v-else />
+              历史
+            </button>
+            <button
+              class="ui-button ui-button-primary"
+              type="button"
+              :disabled="sqlExecuting || !connection || !sqlInput.trim()"
+              @click="executeWorkbenchSql()"
+            >
+              <Play />
+              {{ sqlExecuting ? '执行中...' : '执行 SQL' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] max-xl:grid-cols-1">
+          <section class="flex min-h-0 min-w-0 flex-col">
+            <div class="min-h-[320px] flex-1 p-3">
+              <SqlEditor
+                v-model="sqlInput"
+                :connection-id="connection?.connectionId || ''"
+                @execute="executeWorkbenchSql"
+              />
+            </div>
+            <SqlResultPanel :result="sqlResult" :loading="sqlExecuting" />
+          </section>
+
+          <aside v-if="showSqlHistory" class="min-h-0 border-l border-slate-200 bg-white max-xl:h-[280px] max-xl:border-l-0 max-xl:border-t">
+            <SqlHistoryPanel
+              :connection-id="connection?.connectionId || ''"
+              @load-sql="loadSqlFromHistory"
+              @close="showSqlHistory = false"
+            />
+          </aside>
+        </div>
       </div>
     </section>
 
@@ -1419,16 +1565,30 @@ watch(() => activeTab.value, async (val) => {
 
     <div
       v-if="toast.show"
+      :key="toastKey"
       class="app-toast"
       :class="{
-        'border-emerald-200': toast.kind === 'success',
-        'border-red-200': toast.kind === 'error'
+        'is-success': toast.kind === 'success',
+        'is-error': toast.kind === 'error',
+        'is-info': toast.kind === 'info'
       }"
       role="status"
       aria-live="polite"
     >
-      <p class="font-semibold text-slate-950">{{ toast.title }}</p>
-      <p v-if="toast.message" class="mt-1 text-sm text-slate-600">{{ toast.message }}</p>
+      <div class="app-toast-inner">
+        <div class="app-toast-icon">
+          <CheckCircle2 v-if="toast.kind === 'success'" />
+          <XCircle v-else-if="toast.kind === 'error'" />
+          <Info v-else />
+        </div>
+        <div class="app-toast-body">
+          <p class="app-toast-title">{{ toast.title }}</p>
+          <p v-if="toast.message" class="app-toast-message">{{ toast.message }}</p>
+        </div>
+        <button class="app-toast-close" type="button" @click="toast.show = false" aria-label="关闭通知">
+          <X />
+        </button>
+      </div>
     </div>
   </main>
 </template>

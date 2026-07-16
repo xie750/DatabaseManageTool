@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.webmysql.mapper.ViewMapper">
+
+    <select id="listViews" resultType="com.example.webmysql.vo.ViewVO">
+        SELECT
+            v.TABLE_NAME AS name,
+            v.VIEW_DEFINITION AS definition,
+            t.TABLE_COMMENT AS comment,
+            v.CHARACTER_SET_CLIENT AS characterSetName,
+            v.COLLATION_CONNECTION AS collationName
+        FROM information_schema.VIEWS v
+        LEFT JOIN information_schema.TABLES t
+            ON t.TABLE_SCHEMA = v.TABLE_SCHEMA
+           AND t.TABLE_NAME = v.TABLE_NAME
+        WHERE v.TABLE_SCHEMA = #{databaseName}
+        ORDER BY v.TABLE_NAME
+    </select>
+
+    <update id="createView">
+        CREATE OR REPLACE VIEW ${fullTableName} AS ${viewDefinition}
+        <if test="comment != null">
+            ${comment}
+        </if>
+    </update>
+
+    <update id="dropView">
+        DROP VIEW ${fullTableName}
+    </update>
+
+</mapper>
