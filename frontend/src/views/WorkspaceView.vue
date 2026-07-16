@@ -125,6 +125,7 @@ const viewForm = reactive({ viewName: '', viewDefinition: '', comment: '' });
 
 const indexDialog = ref(false);
 const indexDialogMode = ref<'create' | 'edit'>('create');
+const editingIndexName = ref('');
 const indexForm = reactive({ indexName: '', indexType: 'INDEX', unique: false, columnNames: [] as string[] });
 
 const activeSubTab = ref<'tables' | 'views'>('tables');
@@ -574,6 +575,28 @@ function newColumn(): ColumnDefinition {
   };
 }
 
+function parseColumnSizing(columnType: string) {
+  const match = columnType.match(/\((\d+)(?:\s*,\s*(\d+))?\)/);
+  if (!match) {
+    return { length: null, precision: null, scale: null };
+  }
+  const first = Number(match[1]);
+  const second = match[2] == null ? null : Number(match[2]);
+  return {
+    length: second == null ? first : null,
+    precision: second == null ? null : first,
+    scale: second
+  };
+}
+
+function normalizeNullable(column: ColumnDefinition) {
+  return !column.primaryKey && !column.autoIncrement && column.nullable;
+}
+
+function normalizeDefaultValue(value: string | null | undefined) {
+  return value == null || value === '' ? null : String(value);
+}
+
 function resetTableForm() {
   tableForm.tableName = '';
   tableForm.comment = '';
@@ -584,18 +607,21 @@ function openModifyDialog() {
   if (!schemaStore.currentTable || !schemaStore.tableDetail) return;
   modifyForm.tableName = schemaStore.currentTable;
   modifyForm.comment = schemaStore.tableDetail.comment || '';
-  modifyForm.columns = schemaStore.tableDetail.columns.map(col => ({
-    name: col.name,
-    dataType: col.dataType,
-    length: null,
-    precision: null,
-    scale: null,
-    primaryKey: col.primaryKey,
-    autoIncrement: col.autoIncrement,
-    nullable: !col.primaryKey && !col.autoIncrement,
-    defaultValue: col.defaultValue ?? null,
-    comment: col.comment || ''
-  }));
+  modifyForm.columns = schemaStore.tableDetail.columns.map(col => {
+    const sizing = parseColumnSizing(col.columnType || '');
+    return {
+      name: col.name,
+      dataType: col.dataType,
+      length: sizing.length,
+      precision: sizing.precision,
+      scale: sizing.scale,
+      primaryKey: col.primaryKey,
+      autoIncrement: col.autoIncrement,
+      nullable: col.nullable,
+      defaultValue: col.defaultValue ?? null,
+      comment: col.comment || ''
+    };
+  });
   modifyDialog.value = true;
 }
 
@@ -649,11 +675,16 @@ function buildModifyOperations(): TableOperation[] {
   for (const col of modifyForm.columns) {
     if (!col.name || !currentMap.has(col.name)) continue;
     const oldCol = currentMap.get(col.name)!;
+    const oldSizing = parseColumnSizing(oldCol.columnType || '');
     const changed =
       col.dataType !== oldCol.dataType ||
+      (col.length ?? null) !== oldSizing.length ||
+      (col.precision ?? null) !== oldSizing.precision ||
+      (col.scale ?? null) !== oldSizing.scale ||
       col.primaryKey !== oldCol.primaryKey ||
       col.autoIncrement !== oldCol.autoIncrement ||
-      col.nullable !== (!oldCol.primaryKey && !oldCol.autoIncrement) ||
+      normalizeNullable(col) !== oldCol.nullable ||
+      normalizeDefaultValue(col.defaultValue) !== normalizeDefaultValue(oldCol.defaultValue) ||
       col.comment !== (oldCol.comment || '');
     if (changed) {
       operations.push({ type: TableOperationType.MODIFY_COLUMN, column: JSON.parse(JSON.stringify(col)) });
@@ -676,6 +707,14 @@ async function submitModify() {
     showToast('info', '未检测到变更');
     return;
   }
+
+  const confirmed = await askConfirm({
+    title: '修改表结构',
+    description: `确认保存 ${schemaStore.currentTable} 的表结构变更？字段、表名或备注修改会立即写入数据库。`,
+    confirmText: '确认保存',
+    variant: 'default'
+  });
+  if (!confirmed) return;
 
   return guarded(async () => {
     await updateTable(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, {
@@ -1015,10 +1054,22 @@ async function submitObjectEditor(editor: ObjectEditorTab) {
   const viewDefinition = normalizeViewDefinition(editor.definitionSql);
   if (!viewName || !viewDefinition) {
     showToast('error', '创建视图失败', '请填写视图名和 SELECT 定义语句');
-    return;
+    return false;
+  }
+  if (editor.mode === 'edit') {
+    const confirmed = await askConfirm({
+      title: '保存视图',
+      description: `确认覆盖保存视图 ${editor.initialName || viewName}？系统会先删除旧视图再创建新视图。`,
+      confirmText: '确认保存',
+      variant: 'default'
+    });
+    if (!confirmed) return false;
   }
   const successMessage = editor.mode === 'create' ? '视图已创建' : '视图已保存';
-  await guarded(async () => {
+  return guarded(async () => {
+    if (editor.mode === 'edit') {
+      await dropView(connection.value!.connectionId, schemaStore.currentDatabase, editor.initialName || viewName);
+    }
     await createView(connection.value!.connectionId, schemaStore.currentDatabase, {
       viewName,
       viewDefinition,
@@ -1286,6 +1337,15 @@ function openRowDialog(mode: 'create' | 'edit', row: RowData | null = null) {
 
 async function submitRow() {
   if (!connection.value || !schemaStore.currentDatabase || !schemaStore.currentTable) return;
+  if (rowDialogMode.value === 'edit') {
+    const confirmed = await askConfirm({
+      title: '修改行数据',
+      description: '确认保存这行数据的修改？该操作会立即写入数据库。',
+      confirmText: '确认保存',
+      variant: 'default'
+    });
+    if (!confirmed) return;
+  }
   await guarded(async () => {
     const row = { ...rowForm };
     if (rowDialogMode.value === 'create') {
@@ -1435,26 +1495,68 @@ async function removeSelectedQuery(object: { id?: number; name: string }) {
 
 // ─── 索引管理 ────────────────────────────────
 
-function openIndexDialog() {
+function openIndexDialog(indexName = '') {
   if (!schemaStore.currentTable) return;
-  indexDialogMode.value = 'create';
-  indexForm.indexName = '';
-  indexForm.indexType = 'INDEX';
-  indexForm.unique = false;
-  indexForm.columnNames = schemaStore.tableDetail?.columns.map(c => c.name) || [];
+  editingIndexName.value = indexName;
+  indexDialogMode.value = indexName ? 'edit' : 'create';
+  if (indexName) {
+    const indexRows = currentIndexes.value
+      .filter((item) => item.indexName === indexName)
+      .sort((a, b) => a.ordinalPosition - b.ordinalPosition);
+    const first = indexRows[0];
+    if (!first || first.indexType === 'PRIMARY') {
+      showToast('info', '主键索引由表结构维护', '如需调整主键，请在表结构设计中修改字段主键配置。');
+      return;
+    }
+    indexForm.indexName = first.indexName;
+    indexForm.indexType = first.indexType === 'UNIQUE' ? 'UNIQUE' : first.indexType === 'FULLTEXT' ? 'FULLTEXT' : 'INDEX';
+    indexForm.unique = first.indexType === 'UNIQUE' || first.unique;
+    indexForm.columnNames = indexRows.map((item) => item.columnName);
+  } else {
+    indexForm.indexName = '';
+    indexForm.indexType = 'INDEX';
+    indexForm.unique = false;
+    indexForm.columnNames = [];
+  }
   indexDialog.value = true;
 }
 
 async function submitIndex() {
   if (!connection.value || !schemaStore.currentDatabase || !schemaStore.currentTable) return;
+  const mode = indexDialogMode.value;
+  const oldIndexName = editingIndexName.value;
+  const payload = {
+    indexName: indexForm.indexName,
+    indexType: indexForm.indexType,
+    unique: indexForm.indexType === 'UNIQUE',
+    columnNames: [...indexForm.columnNames]
+  };
+  if (mode === 'edit') {
+    const confirmed = await askConfirm({
+      title: '保存索引',
+      description: `确认保存索引 ${oldIndexName} 的变更？系统会先删除旧索引再创建新索引。`,
+      confirmText: '确认保存',
+      variant: 'default'
+    });
+    if (!confirmed) return;
+  }
   await guarded(async () => {
-    await createIndex(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, indexForm);
+    if (mode === 'edit' && oldIndexName) {
+      await dropIndexApi(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, oldIndexName);
+    }
+    await createIndex(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, payload);
     indexDialog.value = false;
-  }, '索引已创建');
+    await loadIndexes();
+  }, mode === 'edit' ? '索引已保存' : '索引已创建');
 }
 
 async function removeIndex(indexName: string) {
   if (!connection.value || !schemaStore.currentDatabase || !schemaStore.currentTable) return;
+  const index = currentIndexes.value.find((item) => item.indexName === indexName);
+  if (index?.indexType === 'PRIMARY') {
+    showToast('info', '主键索引由表结构维护', '如需调整主键，请在表结构设计中修改字段主键配置。');
+    return;
+  }
   const confirmed = await askConfirm({
     title: '删除索引',
     description: `确认删除索引 ${indexName}？`,
@@ -1463,6 +1565,7 @@ async function removeIndex(indexName: string) {
   if (!confirmed) return;
   await guarded(async () => {
     await dropIndexApi(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, indexName);
+    await loadIndexes();
   }, '索引已删除');
 }
 
@@ -1515,13 +1618,13 @@ watch(() => activeTab.value, async (val) => {
 
 <template>
   <main class="grid min-h-dvh grid-cols-[280px_minmax(0,1fr)] bg-slate-50 max-lg:grid-cols-1">
-    <aside class="flex min-h-dvh flex-col border-r border-slate-200 bg-white max-lg:min-h-0 max-lg:border-b max-lg:border-r-0">
+    <aside class="sticky top-0 z-30 flex h-dvh flex-col overflow-hidden border-r border-slate-200 bg-white max-lg:static max-lg:h-auto max-lg:min-h-0 max-lg:overflow-visible max-lg:border-b max-lg:border-r-0">
       <div class="flex h-[72px] items-center gap-3 border-b border-slate-200 px-4">
         <div class="grid h-10 w-10 place-items-center rounded-lg bg-teal-50 text-teal-700">
           <Database :size="22" />
         </div>
         <div class="min-w-0">
-          <p class="font-semibold text-slate-950">Web MySQL</p>
+          <p class="font-semibold text-slate-950">DBMT</p>
           <p class="truncate text-xs text-slate-500">{{ connection?.host }}:{{ connection?.port }}</p>
         </div>
       </div>
@@ -1700,10 +1803,6 @@ watch(() => activeTab.value, async (val) => {
                 <button class="ui-button ui-button-secondary" type="button" :disabled="!selectedTableObject || loading" @click="modifySelectedTable">
                   <Pencil />
                   设计表
-                </button>
-                <button class="ui-button ui-button-primary" type="button" @click="openSqlWorkbench">
-                  <Code />
-                  SQL 查询
                 </button>
                 <button v-if="hasFeature('SCHEMA_CREATE')" class="ui-button ui-button-secondary" type="button" @click="openDatabaseDialog('edit')">
                   <Settings2 />
@@ -1951,7 +2050,7 @@ watch(() => activeTab.value, async (val) => {
                 <div v-else-if="activeTab === 'indexes'" class="grid gap-3">
                   <div class="flex items-center justify-between">
                     <h3 class="font-semibold text-slate-950">索引列表</h3>
-                    <button class="ui-button ui-button-secondary" type="button" @click="openIndexDialog">
+                    <button class="ui-button ui-button-secondary" type="button" @click="openIndexDialog()">
                       <CirclePlus />
                       创建索引
                     </button>
@@ -1979,9 +2078,25 @@ watch(() => activeTab.value, async (val) => {
                           <td>{{ idx.columnName }}</td>
                           <td>{{ idx.ordinalPosition }}</td>
                           <td>
-                            <button class="ui-button ui-button-link text-red-600" type="button" @click="removeIndex(idx.indexName)">
+                            <button
+                              v-if="idx.ordinalPosition === 1"
+                              class="ui-button ui-button-link"
+                              type="button"
+                              :disabled="idx.indexType === 'PRIMARY'"
+                              @click="openIndexDialog(idx.indexName)"
+                            >
+                              编辑
+                            </button>
+                            <button
+                              v-if="idx.ordinalPosition === 1"
+                              class="ui-button ui-button-link text-red-600"
+                              type="button"
+                              :disabled="idx.indexType === 'PRIMARY'"
+                              @click="removeIndex(idx.indexName)"
+                            >
                               删除
                             </button>
+                            <span v-else class="text-xs text-slate-400">同一索引</span>
                           </td>
                         </tr>
                         <tr v-if="!currentIndexes.length">
@@ -2008,6 +2123,15 @@ watch(() => activeTab.value, async (val) => {
                 </p>
               </div>
               <div class="flex flex-wrap gap-2">
+                <button
+                  class="ui-button ui-button-secondary"
+                  type="button"
+                  :disabled="loading"
+                  @click="submitObjectEditor(activeObjectEditor)"
+                >
+                  <Save />
+                  保存
+                </button>
                 <button
                   v-if="activeObjectEditor.kind === 'view'"
                   class="ui-button ui-button-primary"
@@ -2081,7 +2205,7 @@ watch(() => activeTab.value, async (val) => {
                 <h2 class="truncate text-lg font-semibold text-slate-950">视图管理</h2>
                 <p class="mt-1 text-sm text-slate-500">创建、查看和删除数据库视图</p>
               </div>
-              <button class="ui-button ui-button-primary" type="button" @click="openViewDialog('create')">
+              <button class="ui-button ui-button-primary" type="button" @click="openObjectEditor('view', { mode: 'create' })">
                 <CirclePlus />
                 创建视图
               </button>
@@ -2107,6 +2231,9 @@ watch(() => activeTab.value, async (val) => {
                       <td>
                         <button class="ui-button ui-button-link" type="button" @click="currentView = view.name">
                           查看
+                        </button>
+                        <button class="ui-button ui-button-link" type="button" @click="openObjectEditor('view', { mode: 'edit', name: view.name })">
+                          编辑
                         </button>
                         <button class="ui-button ui-button-link text-red-600" type="button" @click="removeView(view.name)">
                           删除
@@ -2248,169 +2375,283 @@ watch(() => activeTab.value, async (val) => {
     </div>
 
     <div v-if="tableDialog" class="app-dialog-backdrop" role="dialog" aria-modal="true">
-      <section class="app-dialog app-dialog-lg">
-        <div class="flex items-center justify-between border-b border-slate-200 p-5">
-          <div>
-            <h2 class="text-lg font-semibold text-slate-950">创建数据表</h2>
-            <p class="mt-1 text-sm text-slate-500">定义表名、备注和字段约束</p>
+      <section class="app-dialog app-dialog-lg schema-dialog">
+        <div class="schema-dialog-header">
+          <div class="flex min-w-0 items-start gap-3">
+            <div class="schema-dialog-icon">
+              <Table2 />
+            </div>
+            <div class="min-w-0">
+              <h2 class="text-lg font-semibold text-slate-950">创建数据表</h2>
+              <p class="mt-1 text-sm text-slate-500">定义表名、字段类型和常用约束</p>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <span class="ui-badge ui-badge-primary">
+                  <Database :size="14" />
+                  {{ schemaStore.currentDatabase || '未选择库' }}
+                </span>
+                <span class="ui-badge">
+                  <Columns3 :size="14" />
+                  {{ tableForm.columns.length }} 个字段
+                </span>
+                <span class="ui-badge">
+                  {{ tableForm.columns.filter((column) => column.primaryKey).length }} 个主键
+                </span>
+              </div>
+            </div>
           </div>
           <button class="ui-button ui-button-ghost" type="button" aria-label="关闭" @click="tableDialog = false">
             <X />
           </button>
         </div>
-        <div class="grid gap-4 p-5">
-          <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]">
-            <div>
-              <label class="ui-label" for="table-name">表名</label>
-              <input id="table-name" v-model.trim="tableForm.tableName" class="ui-input" />
+
+        <div class="schema-dialog-body">
+          <div class="schema-section">
+            <div class="schema-section-title">
+              <div>
+                <h3>基础信息</h3>
+                <p>建议使用小写字母、数字和下划线命名</p>
+              </div>
             </div>
-            <div>
-              <label class="ui-label" for="table-comment">表备注</label>
-              <input id="table-comment" v-model.trim="tableForm.comment" class="ui-input" />
+            <div class="schema-basic-grid">
+              <div>
+                <label class="ui-label" for="table-name">表名</label>
+                <input id="table-name" v-model.trim="tableForm.tableName" class="ui-input schema-input-strong" placeholder="例如 user_profile" />
+              </div>
+              <div>
+                <label class="ui-label" for="table-comment">表备注</label>
+                <input id="table-comment" v-model.trim="tableForm.comment" class="ui-input" placeholder="用于对象浏览说明" />
+              </div>
             </div>
           </div>
 
-          <div class="flex items-center justify-between gap-3">
-            <h3 class="font-semibold text-slate-950">字段设计</h3>
-            <button class="ui-button ui-button-secondary" type="button" @click="addColumn">
-              <CirclePlus />
-              添加字段
-            </button>
-          </div>
+          <div class="schema-section schema-section-flush">
+            <div class="schema-section-title">
+              <div>
+                <h3>字段设计</h3>
+                <p>常用字段属性保持同一行编辑，复杂约束可后续在 SQL 编辑器中补充</p>
+              </div>
+              <button class="ui-button ui-button-secondary" type="button" @click="addColumn">
+                <CirclePlus />
+                添加字段
+              </button>
+            </div>
 
-          <div class="ui-table-wrap max-h-[440px]">
-            <table class="ui-table min-w-[1040px]">
-              <thead>
-                <tr>
-                  <th>字段名</th>
-                  <th>类型</th>
-                  <th>长度</th>
-                  <th>精度</th>
-                  <th>小数</th>
-                  <th>主键</th>
-                  <th>自增</th>
-                  <th>可空</th>
-                  <th>默认值</th>
-                  <th>备注</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(column, index) in tableForm.columns" :key="index">
-                  <td><input v-model.trim="column.name" class="ui-input" /></td>
-                  <td>
-                    <select v-model="column.dataType" class="ui-select">
-                      <option v-for="type in typeOptions" :key="type" :value="type">{{ type }}</option>
-                    </select>
-                  </td>
-                  <td><input v-model.number="column.length" class="ui-input" type="number" min="1" /></td>
-                  <td><input v-model.number="column.precision" class="ui-input" type="number" min="1" /></td>
-                  <td><input v-model.number="column.scale" class="ui-input" type="number" min="0" /></td>
-                  <td class="text-center"><input v-model="column.primaryKey" type="checkbox" /></td>
-                  <td class="text-center"><input v-model="column.autoIncrement" type="checkbox" /></td>
-                  <td class="text-center"><input v-model="column.nullable" type="checkbox" /></td>
-                  <td><input v-model.trim="column.defaultValue" class="ui-input" /></td>
-                  <td><input v-model.trim="column.comment" class="ui-input" /></td>
-                  <td>
-                    <button class="ui-button ui-button-link text-red-600" type="button" :disabled="tableForm.columns.length <= 1" @click="removeColumn(index)">
-                      删除
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="schema-table-wrap">
+              <table class="schema-table">
+                <thead>
+                  <tr>
+                    <th class="w-row">#</th>
+                    <th class="w-name">字段名</th>
+                    <th class="w-type">类型</th>
+                    <th class="w-num">长度</th>
+                    <th class="w-num">精度</th>
+                    <th class="w-num">小数</th>
+                    <th class="w-check">主键</th>
+                    <th class="w-check">自增</th>
+                    <th class="w-check">可空</th>
+                    <th class="w-value">默认值</th>
+                    <th class="w-note">备注</th>
+                    <th class="w-action">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(column, index) in tableForm.columns" :key="index">
+                    <td class="schema-row-index">{{ index + 1 }}</td>
+                    <td>
+                      <input v-model.trim="column.name" class="ui-input schema-field-input" placeholder="column_name" required />
+                    </td>
+                    <td>
+                      <select v-model="column.dataType" class="ui-select schema-field-input">
+                        <option v-for="type in typeOptions" :key="type" :value="type">{{ type }}</option>
+                      </select>
+                    </td>
+                    <td><input v-model.number="column.length" class="ui-input schema-field-input" type="number" min="1" placeholder="-" /></td>
+                    <td><input v-model.number="column.precision" class="ui-input schema-field-input" type="number" min="1" placeholder="-" /></td>
+                    <td><input v-model.number="column.scale" class="ui-input schema-field-input" type="number" min="0" placeholder="-" /></td>
+                    <td>
+                      <label class="schema-check" :class="{ 'is-checked': column.primaryKey }">
+                        <input v-model="column.primaryKey" type="checkbox" />
+                        <span>PK</span>
+                      </label>
+                    </td>
+                    <td>
+                      <label class="schema-check" :class="{ 'is-checked': column.autoIncrement }">
+                        <input v-model="column.autoIncrement" type="checkbox" />
+                        <span>AI</span>
+                      </label>
+                    </td>
+                    <td>
+                      <label class="schema-check" :class="{ 'is-checked': column.nullable }">
+                        <input v-model="column.nullable" type="checkbox" />
+                        <span>NULL</span>
+                      </label>
+                    </td>
+                    <td><input v-model.trim="column.defaultValue" class="ui-input schema-field-input" placeholder="NULL" /></td>
+                    <td><input v-model.trim="column.comment" class="ui-input schema-field-input" placeholder="字段说明" /></td>
+                    <td>
+                      <button class="schema-icon-action" type="button" title="删除字段" aria-label="删除字段" :disabled="tableForm.columns.length <= 1" @click="removeColumn(index)">
+                        <Trash2 />
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-        <div class="flex justify-end gap-2 border-t border-slate-200 p-4">
-          <button class="ui-button ui-button-secondary" type="button" @click="tableDialog = false">取消</button>
-          <button class="ui-button ui-button-primary" type="button" :disabled="loading" @click="submitTable">
-            <Braces />
-            创建
-          </button>
+
+        <div class="schema-dialog-footer">
+          <div class="text-sm text-slate-500">
+            创建后会刷新当前库的表列表。
+          </div>
+          <div class="flex justify-end gap-2">
+            <button class="ui-button ui-button-secondary" type="button" @click="tableDialog = false">取消</button>
+            <button class="ui-button ui-button-primary" type="button" :disabled="loading || !tableForm.tableName.trim()" @click="submitTable">
+              <Braces />
+              创建
+            </button>
+          </div>
         </div>
       </section>
     </div>
 
     <div v-if="modifyDialog" class="app-dialog-backdrop" role="dialog" aria-modal="true">
-      <section class="app-dialog app-dialog-lg">
-        <div class="flex items-center justify-between border-b border-slate-200 p-5">
-          <div>
-            <h2 class="text-lg font-semibold text-slate-950">修改表结构</h2>
-            <p class="mt-1 text-sm text-slate-500">编辑字段、表名和备注，变更将自动对比</p>
+      <section class="app-dialog app-dialog-lg schema-dialog">
+        <div class="schema-dialog-header">
+          <div class="flex min-w-0 items-start gap-3">
+            <div class="schema-dialog-icon">
+              <Table2 />
+            </div>
+            <div class="min-w-0">
+              <h2 class="text-lg font-semibold text-slate-950">修改表结构</h2>
+              <p class="mt-1 text-sm text-slate-500">编辑字段、表名和备注，保存前会自动对比变更</p>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <span class="ui-badge ui-badge-primary">
+                  <Database :size="14" />
+                  {{ schemaStore.currentDatabase || '未选择库' }}
+                </span>
+                <span class="ui-badge">
+                  <Columns3 :size="14" />
+                  {{ modifyForm.columns.length }} 个字段
+                </span>
+                <span class="ui-badge">
+                  原表：{{ schemaStore.currentTable || '-' }}
+                </span>
+              </div>
+            </div>
           </div>
           <button class="ui-button ui-button-ghost" type="button" aria-label="关闭" @click="modifyDialog = false">
             <X />
           </button>
         </div>
-        <div class="grid gap-4 p-5">
-          <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]">
-            <div>
-              <label class="ui-label" for="modify-table-name">表名</label>
-              <input id="modify-table-name" v-model.trim="modifyForm.tableName" class="ui-input" />
+
+        <div class="schema-dialog-body">
+          <div class="schema-section">
+            <div class="schema-section-title">
+              <div>
+                <h3>基础信息</h3>
+                <p>修改表名会生成重命名操作，备注变更会单独保存</p>
+              </div>
             </div>
-            <div>
-              <label class="ui-label" for="modify-table-comment">表备注</label>
-              <input id="modify-table-comment" v-model.trim="modifyForm.comment" class="ui-input" />
+            <div class="schema-basic-grid">
+              <div>
+                <label class="ui-label" for="modify-table-name">表名</label>
+                <input id="modify-table-name" v-model.trim="modifyForm.tableName" class="ui-input schema-input-strong" />
+              </div>
+              <div>
+                <label class="ui-label" for="modify-table-comment">表备注</label>
+                <input id="modify-table-comment" v-model.trim="modifyForm.comment" class="ui-input" placeholder="用于对象浏览说明" />
+              </div>
             </div>
           </div>
 
-          <div class="flex items-center justify-between gap-3">
-            <h3 class="font-semibold text-slate-950">字段设计</h3>
-            <button class="ui-button ui-button-secondary" type="button" @click="addModifyColumn">
-              <CirclePlus />
-              添加字段
-            </button>
-          </div>
+          <div class="schema-section schema-section-flush">
+            <div class="schema-section-title">
+              <div>
+                <h3>字段设计</h3>
+                <p>删除、类型和约束变更会在确认后直接写入数据库</p>
+              </div>
+              <button class="ui-button ui-button-secondary" type="button" @click="addModifyColumn">
+                <CirclePlus />
+                添加字段
+              </button>
+            </div>
 
-          <div class="ui-table-wrap max-h-[440px]">
-            <table class="ui-table min-w-[1040px]">
-              <thead>
-                <tr>
-                  <th>字段名</th>
-                  <th>类型</th>
-                  <th>长度</th>
-                  <th>精度</th>
-                  <th>小数</th>
-                  <th>主键</th>
-                  <th>自增</th>
-                  <th>可空</th>
-                  <th>默认值</th>
-                  <th>备注</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(column, index) in modifyForm.columns" :key="index">
-                  <td><input v-model.trim="column.name" class="ui-input" /></td>
-                  <td>
-                    <select v-model="column.dataType" class="ui-select">
-                      <option v-for="type in typeOptions" :key="type" :value="type">{{ type }}</option>
-                    </select>
-                  </td>
-                  <td><input v-model.number="column.length" class="ui-input" type="number" min="1" /></td>
-                  <td><input v-model.number="column.precision" class="ui-input" type="number" min="1" /></td>
-                  <td><input v-model.number="column.scale" class="ui-input" type="number" min="0" /></td>
-                  <td class="text-center"><input v-model="column.primaryKey" type="checkbox" /></td>
-                  <td class="text-center"><input v-model="column.autoIncrement" type="checkbox" /></td>
-                  <td class="text-center"><input v-model="column.nullable" type="checkbox" /></td>
-                  <td><input v-model.trim="column.defaultValue" class="ui-input" /></td>
-                  <td><input v-model.trim="column.comment" class="ui-input" /></td>
-                  <td>
-                    <button class="ui-button ui-button-link text-red-600" type="button" :disabled="modifyForm.columns.length <= 1" @click="removeModifyColumn(index)">
-                      删除
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="schema-table-wrap">
+              <table class="schema-table">
+                <thead>
+                  <tr>
+                    <th class="w-row">#</th>
+                    <th class="w-name">字段名</th>
+                    <th class="w-type">类型</th>
+                    <th class="w-num">长度</th>
+                    <th class="w-num">精度</th>
+                    <th class="w-num">小数</th>
+                    <th class="w-check">主键</th>
+                    <th class="w-check">自增</th>
+                    <th class="w-check">可空</th>
+                    <th class="w-value">默认值</th>
+                    <th class="w-note">备注</th>
+                    <th class="w-action">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(column, index) in modifyForm.columns" :key="index">
+                    <td class="schema-row-index">{{ index + 1 }}</td>
+                    <td>
+                      <input v-model.trim="column.name" class="ui-input schema-field-input" placeholder="column_name" required />
+                    </td>
+                    <td>
+                      <select v-model="column.dataType" class="ui-select schema-field-input">
+                        <option v-for="type in typeOptions" :key="type" :value="type">{{ type }}</option>
+                      </select>
+                    </td>
+                    <td><input v-model.number="column.length" class="ui-input schema-field-input" type="number" min="1" placeholder="-" /></td>
+                    <td><input v-model.number="column.precision" class="ui-input schema-field-input" type="number" min="1" placeholder="-" /></td>
+                    <td><input v-model.number="column.scale" class="ui-input schema-field-input" type="number" min="0" placeholder="-" /></td>
+                    <td>
+                      <label class="schema-check" :class="{ 'is-checked': column.primaryKey }">
+                        <input v-model="column.primaryKey" type="checkbox" />
+                        <span>PK</span>
+                      </label>
+                    </td>
+                    <td>
+                      <label class="schema-check" :class="{ 'is-checked': column.autoIncrement }">
+                        <input v-model="column.autoIncrement" type="checkbox" />
+                        <span>AI</span>
+                      </label>
+                    </td>
+                    <td>
+                      <label class="schema-check" :class="{ 'is-checked': column.nullable }">
+                        <input v-model="column.nullable" type="checkbox" />
+                        <span>NULL</span>
+                      </label>
+                    </td>
+                    <td><input v-model.trim="column.defaultValue" class="ui-input schema-field-input" placeholder="NULL" /></td>
+                    <td><input v-model.trim="column.comment" class="ui-input schema-field-input" placeholder="字段说明" /></td>
+                    <td>
+                      <button class="schema-icon-action" type="button" title="删除字段" aria-label="删除字段" :disabled="modifyForm.columns.length <= 1" @click="removeModifyColumn(index)">
+                        <Trash2 />
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-        <div class="flex justify-end gap-2 border-t border-slate-200 p-4">
-          <button class="ui-button ui-button-secondary" type="button" @click="modifyDialog = false">取消</button>
-          <button class="ui-button ui-button-primary" type="button" :disabled="loading" @click="submitModify">
-            <Save />
-            保存
-          </button>
+
+        <div class="schema-dialog-footer">
+          <div class="text-sm text-slate-500">
+            保存前会弹出确认，避免误改线上结构。
+          </div>
+          <div class="flex justify-end gap-2">
+            <button class="ui-button ui-button-secondary" type="button" @click="modifyDialog = false">取消</button>
+            <button class="ui-button ui-button-primary" type="button" :disabled="loading || !modifyForm.tableName.trim()" @click="submitModify">
+              <Save />
+              保存
+            </button>
+          </div>
         </div>
       </section>
     </div>
@@ -2456,8 +2697,8 @@ watch(() => activeTab.value, async (val) => {
       <section class="app-dialog">
         <div class="flex items-center justify-between border-b border-slate-200 p-5">
           <div>
-            <h2 class="text-lg font-semibold text-slate-950">创建索引</h2>
-            <p class="mt-1 text-sm text-slate-500">为当前表创建索引</p>
+            <h2 class="text-lg font-semibold text-slate-950">{{ indexDialogMode === 'edit' ? '编辑索引' : '创建索引' }}</h2>
+            <p class="mt-1 text-sm text-slate-500">{{ indexDialogMode === 'edit' ? '调整索引类型和字段后保存' : '为当前表创建索引' }}</p>
           </div>
           <button class="ui-button ui-button-ghost" type="button" aria-label="关闭" @click="indexDialog = false">
             <X />
@@ -2493,7 +2734,7 @@ watch(() => activeTab.value, async (val) => {
           <button class="ui-button ui-button-secondary" type="button" @click="indexDialog = false">取消</button>
           <button class="ui-button ui-button-primary" type="button" :disabled="loading || !indexForm.columnNames.length" @click="submitIndex">
             <Save />
-            创建
+            {{ indexDialogMode === 'edit' ? '保存' : '创建' }}
           </button>
         </div>
       </section>

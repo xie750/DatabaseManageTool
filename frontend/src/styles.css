@@ -336,6 +336,269 @@ button:disabled {
   width: min(100%, 1120px);
 }
 
+.schema-dialog {
+  width: min(100%, 1380px);
+  overflow: hidden;
+}
+
+.schema-dialog-header,
+.schema-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-color: var(--border);
+  background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
+}
+
+.schema-dialog-header {
+  border-bottom: 1px solid var(--border);
+  padding: 18px 22px;
+}
+
+.schema-dialog-footer {
+  border-top: 1px solid var(--border);
+  padding: 14px 18px;
+}
+
+.schema-dialog-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid #b6eee5;
+  border-radius: 8px;
+  color: var(--primary);
+  background: #ecfdf5;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.84);
+}
+
+.schema-dialog-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+.schema-dialog-body {
+  display: grid;
+  max-height: min(68vh, 690px);
+  gap: 16px;
+  overflow: auto;
+  padding: 18px;
+  background:
+    linear-gradient(180deg, rgba(15, 118, 110, 0.04), transparent 220px),
+    #f8fafc;
+}
+
+.schema-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.05);
+}
+
+.schema-section-flush {
+  overflow: hidden;
+}
+
+.schema-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+}
+
+.schema-section-title h3 {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.schema-section-title p {
+  margin: 3px 0 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.schema-basic-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
+  gap: 14px;
+  border-top: 1px solid var(--border);
+  padding: 16px;
+}
+
+.schema-input-strong {
+  font-weight: 650;
+}
+
+.schema-table-wrap {
+  max-height: 430px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+
+.schema-table {
+  width: 100%;
+  min-width: 1220px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.schema-table th,
+.schema-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 9px 8px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.schema-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  color: #475569;
+  background: #f1f5f9;
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.schema-table tbody tr {
+  background: #ffffff;
+  transition: background-color 120ms ease;
+}
+
+.schema-table tbody tr:nth-child(even) {
+  background: #fbfdff;
+}
+
+.schema-table tbody tr:hover {
+  background: #f0fdfa;
+}
+
+.schema-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.schema-table .w-row { width: 48px; }
+.schema-table .w-name { width: 190px; }
+.schema-table .w-type { width: 130px; }
+.schema-table .w-num { width: 92px; }
+.schema-table .w-check { width: 76px; text-align: center; }
+.schema-table .w-value { width: 150px; }
+.schema-table .w-note { width: 170px; }
+.schema-table .w-action { width: 72px; text-align: center; }
+
+.schema-row-index {
+  color: #64748b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center !important;
+}
+
+.schema-field-input {
+  min-height: 34px;
+  border-color: #d7e2ee;
+  background: #ffffff;
+  font-size: 13px;
+}
+
+.schema-field-input:focus {
+  background: #ffffff;
+}
+
+.schema-check {
+  display: inline-flex;
+  width: 58px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d7e2ee;
+  border-radius: 7px;
+  color: #64748b;
+  background: #f8fafc;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.schema-check input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.schema-check.is-checked {
+  border-color: #99f6e4;
+  color: #0f766e;
+  background: #ccfbf1;
+  box-shadow: inset 0 0 0 1px rgba(15, 118, 110, 0.08);
+}
+
+.schema-check:has(input:focus-visible) {
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.2);
+  border-color: var(--ring);
+}
+
+.schema-icon-action {
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #dc2626;
+  background: transparent;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.schema-icon-action:hover:not(:disabled) {
+  border-color: #fecaca;
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.schema-icon-action:disabled {
+  color: #cbd5e1;
+  cursor: not-allowed;
+}
+
+.schema-icon-action svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 900px) {
+  .schema-dialog-header,
+  .schema-dialog-footer,
+  .schema-section-title {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .schema-dialog-footer > .text-sm {
+    display: none;
+  }
+
+  .schema-basic-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* =========================================================
    Toast 通知 — shadcn-vue 风格
    ========================================================= */
