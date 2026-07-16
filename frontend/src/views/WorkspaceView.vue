@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import type { Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   AlertTriangle,
@@ -7,11 +8,11 @@ import {
   CheckCircle2,
   ChevronRight,
   CirclePlus,
-  Clock,
   Code,
   Columns3,
   Database,
   FileCode,
+  FileDown,
   FolderOpen,
   Info,
   LogOut,
@@ -30,7 +31,7 @@ import {
   Zap
 } from 'lucide-vue-next';
 import { closeConnection } from '../api/connection';
-import { createDatabase, dropDatabase, listDatabases, updateDatabase, listProcedures, listFunctions, listTriggers, listEvents } from '../api/database';
+import { createDatabase, dropDatabase, exportDatabase, listDatabases, updateDatabase, listFunctions, listTriggers } from '../api/database';
 import { createTable, dropTable, getTable, listTables, updateTable } from '../api/table';
 import { createView, dropView, listViews } from '../api/views';
 import { createIndex, dropIndex as dropIndexApi, listIndexes } from '../api/indexes';
@@ -48,12 +49,50 @@ import type { RowData } from '../types/data';
 
 type ToastKind = 'success' | 'error' | 'info';
 type ConfirmVariant = 'danger' | 'default';
+type ObjectFolder = 'tables' | 'views' | 'functions' | 'queries';
+type TreeObjectFolder = Exclude<ObjectFolder, 'queries'>;
+type BrowserObjectKind = 'table' | 'view' | 'function' | 'trigger' | 'query';
+type ObjectEditorKind = 'view' | 'function' | 'query';
+type ObjectEditorMode = 'create' | 'edit';
+type BrowserObjectRow = {
+  name: string;
+  type: string;
+  description: string;
+  meta: string;
+  time: string;
+  kind: BrowserObjectKind;
+};
+type ObjectEditorTab = {
+  id: string;
+  kind: ObjectEditorKind;
+  mode: ObjectEditorMode;
+  name: string;
+  definitionSql: string;
+  querySql: string;
+  result: SqlExecuteResponse | null;
+  executing: boolean;
+};
+
+const browserObjectIcons: Record<BrowserObjectKind, Component> = {
+  table: Table2,
+  view: Braces,
+  function: FileCode,
+  trigger: Zap,
+  query: Code
+};
 
 const router = useRouter();
 const route = useRoute();
 const loading = ref(false);
 const activeWorkbench = ref<'objects' | 'sql'>('objects');
+const activeObjectTab = ref<'objects' | 'table' | 'editor'>('objects');
 const activeTab = ref<'structure' | 'data' | 'indexes'>('structure');
+const activeObjectFolder = ref<ObjectFolder>('tables');
+const openedTableNames = ref<string[]>([]);
+const openedObjectEditors = ref<ObjectEditorTab[]>([]);
+const activeEditorId = ref('');
+const selectedObjectName = ref('');
+const selectedObjectKind = ref<BrowserObjectKind | ''>('');
 const databaseDialog = ref(false);
 const databaseDialogMode = ref<'create' | 'edit'>('create');
 const tableDialog = ref(false);
@@ -79,9 +118,9 @@ const sqlResult = ref<SqlExecuteResponse | null>(null);
 const sqlExecuting = ref(false);
 const showSqlHistory = ref(!window.matchMedia('(max-width: 768px)').matches);
 
-function toggleFolder(dbName: string, folder: 'tables' | 'views' | 'procedures' | 'functions' | 'triggers' | 'events') {
+function toggleFolder(dbName: string, folder: TreeObjectFolder) {
   if (!folderState[dbName]) {
-    folderState[dbName] = { tables: false, views: false, procedures: false, functions: false, triggers: false, events: false };
+    folderState[dbName] = { tables: false, views: false, functions: false };
   }
   folderState[dbName][folder] = !folderState[dbName][folder];
 }
@@ -91,16 +130,12 @@ async function loadDatabaseObjects() {
   const db = schemaStore.currentDatabase;
   const cid = connection.value.connectionId;
   try {
-    const [procedures, functions, triggers, events] = await Promise.all([
-      listProcedures(cid, db),
+    const [functions, triggers] = await Promise.all([
       listFunctions(cid, db),
-      listTriggers(cid, db),
-      listEvents(cid, db)
+      listTriggers(cid, db)
     ]);
-    schemaStore.procedures = procedures;
     schemaStore.functions = functions;
     schemaStore.triggers = triggers;
-    schemaStore.events = events;
   } catch {
     // Silently fail for unsupported object types
   }
@@ -148,12 +183,163 @@ const connection = computed(() => connectionStore.connection);
 const primaryKey = computed(() => schemaStore.tableDetail?.columns.find((column) => column.primaryKey)?.name || '');
 const hasPrimaryKey = computed(() => Boolean(primaryKey.value));
 
-const currentObjectLabel = computed(() => schemaStore.currentTable || schemaStore.currentDatabase || '未选择');
+const currentObjectLabel = computed(() => schemaStore.currentTable || selectedObjectName.value || schemaStore.currentDatabase || '未选择');
 const tableRows = computed(() => schemaStore.rows.records);
 const sqlConnectionLabel = computed(() => {
   if (!connection.value) return '未连接';
   return `${connection.value.host}:${connection.value.port}/${schemaStore.currentDatabase || '未选择库'}`;
 });
+const objectFolderLabels: Record<ObjectFolder, string> = {
+  tables: '表',
+  views: '视图',
+  functions: '函数',
+  queries: '查询'
+};
+const objectEditorLabels: Record<ObjectEditorKind, string> = {
+  view: '视图',
+  function: '函数',
+  query: '查询'
+};
+const activeObjectLabel = computed(() => objectFolderLabels[activeObjectFolder.value]);
+const activeObjectEditor = computed(() => openedObjectEditors.value.find((editor) => editor.id === activeEditorId.value) || null);
+const activeObjectDescription = computed(() => {
+  const databaseName = schemaStore.currentDatabase;
+  if (activeObjectFolder.value === 'tables') {
+    return `${databaseName} 的对象列表，双击表可打开表页签`;
+  }
+  if (activeObjectFolder.value === 'views') {
+    return `${databaseName} 的视图列表，可创建新的数据库视图`;
+  }
+  if (activeObjectFolder.value === 'queries') {
+    return `${databaseName} 的查询入口，可创建新的 SQL 查询`;
+  }
+  return `${databaseName} 的函数列表`;
+});
+const selectedTableObject = computed(() => {
+  if (activeObjectFolder.value !== 'tables') return '';
+  return selectedObjectKind.value === 'table' ? selectedObjectName.value : '';
+});
+const tableFolderItems = computed(() => [
+  ...schemaStore.tables.map((table) => ({
+    ...table,
+    displayName: table.name,
+    kind: 'table'
+  })),
+  ...schemaStore.triggers.map((trigger) => {
+    const name = objectName(trigger);
+    const tableName = triggerTableName(trigger);
+    return {
+      name,
+      displayName: tableName ? `${name}（${tableName}）` : name,
+      kind: 'trigger'
+    };
+  }).filter((trigger) => trigger.name)
+]);
+const tableFolderCount = computed(() => schemaStore.tables.length + schemaStore.triggers.length);
+const browserObjectRows = computed<BrowserObjectRow[]>(() => {
+  if (!schemaStore.currentDatabase) return [];
+
+  if (activeObjectFolder.value === 'tables') {
+    const tableRows = schemaStore.tables.map((table) => ({
+      name: table.name,
+      type: '表',
+      description: table.comment || '-',
+      meta: `${table.rowsCount ?? 0} 行`,
+      time: table.updateTime || table.createTime || '-',
+      kind: 'table' as const
+    }));
+    const triggerRows = schemaStore.triggers.map((trigger) => {
+      const name = objectName(trigger);
+      const tableName = triggerTableName(trigger);
+      return {
+        name,
+        type: '触发器',
+        description: String(trigger.definition ?? trigger.ACTION_STATEMENT ?? '-'),
+        meta: [trigger.timing, trigger.event].filter(Boolean).join(' ') || (tableName ? `表：${tableName}` : '-'),
+        time: tableName ? `所属表：${tableName}` : '-',
+        kind: 'trigger' as const
+      };
+    }).filter((trigger) => trigger.name);
+    return [...tableRows, ...triggerRows];
+  }
+
+  if (activeObjectFolder.value === 'views') {
+    return schemaStore.views.map((view) => ({
+      name: view.name,
+      type: '视图',
+      description: view.comment || view.definition || '-',
+      meta: view.characterSetName || '-',
+      time: '-',
+      kind: 'view' as const
+    }));
+  }
+
+  if (activeObjectFolder.value === 'queries') {
+    return [];
+  }
+
+  return schemaStore.functions.map((item) => {
+    const name = objectName(item);
+    return {
+      name,
+      type: '函数',
+      description: String(item.definition ?? item.ROUTINE_DEFINITION ?? '-'),
+      meta: '-',
+      time: '-',
+      kind: 'function' as const
+    };
+  }).filter((item) => item.name);
+});
+
+function objectName(item: Record<string, unknown>) {
+  return String(item.name ?? item.NAME ?? item.ROUTINE_NAME ?? item.TRIGGER_NAME ?? '');
+}
+
+function triggerTableName(item: Record<string, unknown>) {
+  return String(item.tableName ?? item.TABLE_NAME ?? item.EVENT_OBJECT_TABLE ?? '');
+}
+
+function quoteName(name: string) {
+  return `\`${name.replace(/`/g, '``')}\``;
+}
+
+function qualifiedName(name: string) {
+  return schemaStore.currentDatabase ? `${quoteName(schemaStore.currentDatabase)}.${quoteName(name)}` : quoteName(name);
+}
+
+function viewSelectTemplate(viewName = 'view_name') {
+  const tableName = schemaStore.tables[0]?.name || 'table_name';
+  return `SELECT\n  *\nFROM ${qualifiedName(tableName)}\nWHERE 1 = 1;`;
+}
+
+function viewQueryTemplate(viewName: string) {
+  const name = viewName || 'view_name';
+  return `SELECT *\nFROM ${qualifiedName(name)}\nLIMIT 100;`;
+}
+
+function functionDefinitionTemplate(functionName = 'function_name') {
+  return `DELIMITER $$\n\nCREATE FUNCTION ${qualifiedName(functionName)}(input_value INT)\nRETURNS INT\nDETERMINISTIC\nREADS SQL DATA\nBEGIN\n  RETURN input_value;\nEND$$\n\nDELIMITER ;`;
+}
+
+function functionTestTemplate(functionName = 'function_name') {
+  return `SELECT ${qualifiedName(functionName)}(1) AS result;`;
+}
+
+function queryTemplate() {
+  const tableName = schemaStore.currentTable || schemaStore.tables[0]?.name || 'table_name';
+  return `SELECT *\nFROM ${qualifiedName(tableName)}\nLIMIT 100;`;
+}
+
+function normalizeViewDefinition(sql: string) {
+  const statement = sql.trim().replace(/;+\s*$/, '');
+  const createViewMatch = statement.match(/^\s*CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+[\s\S]+?\s+AS\s+([\s\S]+)$/i);
+  return (createViewMatch?.[1] || statement).trim().replace(/;+\s*$/, '');
+}
+
+function inferViewNameFromSql(sql: string) {
+  const match = sql.match(/^\s*CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+(?:`[^`]+`\.)?`?([A-Za-z0-9_$]+)`?\s+AS\s+/i);
+  return match?.[1] || '';
+}
 
 let toastTimer: number | undefined;
 
@@ -356,9 +542,17 @@ async function submitModify() {
     });
     modifyDialog.value = false;
     // Refresh table list and detail
+    const oldTableName = schemaStore.currentTable;
+    const nextTableName = modifyForm.tableName || schemaStore.currentTable;
     schemaStore.tables = await listTables(connection.value!.connectionId, schemaStore.currentDatabase);
-    schemaStore.tableDetail = await getTable(connection.value!.connectionId, schemaStore.currentDatabase, modifyForm.tableName || schemaStore.currentTable);
-    schemaStore.currentTable = modifyForm.tableName || schemaStore.currentTable;
+    schemaStore.tableDetail = await getTable(connection.value!.connectionId, schemaStore.currentDatabase, nextTableName);
+    schemaStore.currentTable = nextTableName;
+    const tabIndex = openedTableNames.value.indexOf(oldTableName);
+    if (tabIndex >= 0) {
+      openedTableNames.value.splice(tabIndex, 1, nextTableName);
+    } else if (!openedTableNames.value.includes(nextTableName)) {
+      openedTableNames.value.push(nextTableName);
+    }
   }, '表结构已更新');
 }
 
@@ -397,11 +591,34 @@ async function refreshDatabases() {
 
 async function chooseDatabase(databaseName: string) {
   if (!connection.value) return;
+  if (schemaStore.currentDatabase === databaseName) {
+    selectDatabase('');
+    currentView.value = '';
+    currentIndexes.value = [];
+    openedTableNames.value = [];
+    openedObjectEditors.value = [];
+    activeEditorId.value = '';
+    selectedObjectName.value = '';
+    selectedObjectKind.value = '';
+    activeObjectTab.value = 'objects';
+    return;
+  }
   await guarded(async () => {
     selectDatabase(databaseName);
+    openedTableNames.value = [];
+    openedObjectEditors.value = [];
+    activeEditorId.value = '';
+    selectedObjectName.value = '';
+    selectedObjectKind.value = '';
+    activeObjectTab.value = 'objects';
+    activeObjectFolder.value = 'tables';
     schemaStore.tables = await listTables(connection.value!.connectionId, databaseName);
     schemaStore.views = await listViews(connection.value!.connectionId, databaseName);
     await loadDatabaseObjects();
+    if (!folderState[databaseName]) {
+      folderState[databaseName] = { tables: false, views: false, functions: false };
+    }
+    folderState[databaseName].tables = true;
     activeTab.value = 'structure';
   });
 }
@@ -415,6 +632,221 @@ async function chooseTable(tableName: string) {
     activeTab.value = 'data';
     currentIndexes.value = [];
   });
+}
+
+function showObjectFolder(folder: ObjectFolder) {
+  activeWorkbench.value = 'objects';
+  activeObjectTab.value = 'objects';
+  activeObjectFolder.value = folder;
+  selectedObjectName.value = '';
+  selectedObjectKind.value = '';
+}
+
+function selectObject(name: string, kind?: BrowserObjectKind) {
+  const resolvedKind = kind || (activeObjectFolder.value === 'tables' && schemaStore.tables.some((table) => table.name === name) ? 'table' : activeObjectFolder.value.slice(0, -1)) as BrowserObjectKind;
+  selectedObjectName.value = name;
+  selectedObjectKind.value = resolvedKind;
+  currentView.value = resolvedKind === 'view' ? name : '';
+}
+
+function editorTitle(editor: ObjectEditorTab) {
+  const name = editor.name || (editor.mode === 'create' ? `新建${objectEditorLabels[editor.kind]}` : objectEditorLabels[editor.kind]);
+  return `${name} @ ${schemaStore.currentDatabase} (local) - ${objectEditorLabels[editor.kind]}`;
+}
+
+function buildObjectEditor(kind: ObjectEditorKind, mode: ObjectEditorMode, name = ''): ObjectEditorTab {
+  const view = kind === 'view' && name ? schemaStore.views.find((item) => item.name === name) : undefined;
+  const routine = kind === 'function' && name ? schemaStore.functions.find((item) => objectName(item) === name) : undefined;
+  const id = mode === 'edit' && name ? `${kind}:${schemaStore.currentDatabase}:${name}` : `${kind}:new:${Date.now()}`;
+  const baseName = name || (kind === 'query' ? `查询 ${openedObjectEditors.value.filter((item) => item.kind === 'query').length + 1}` : '');
+
+  if (kind === 'view') {
+    return {
+      id,
+      kind,
+      mode,
+      name,
+      definitionSql: view?.definition || viewSelectTemplate(name),
+      querySql: viewQueryTemplate(name || 'view_name'),
+      result: null,
+      executing: false
+    };
+  }
+
+  if (kind === 'function') {
+    const functionName = name || 'function_name';
+    return {
+      id,
+      kind,
+      mode,
+      name,
+      definitionSql: String(routine?.definition ?? routine?.ROUTINE_DEFINITION ?? functionDefinitionTemplate(functionName)),
+      querySql: functionTestTemplate(functionName),
+      result: null,
+      executing: false
+    };
+  }
+
+  return {
+    id,
+    kind,
+    mode,
+    name: baseName,
+    definitionSql: '',
+    querySql: queryTemplate(),
+    result: null,
+    executing: false
+  };
+}
+
+function openObjectEditor(kind: ObjectEditorKind, options: { mode?: ObjectEditorMode; name?: string } = {}) {
+  const mode = options.mode || (options.name ? 'edit' : 'create');
+  const name = options.name || '';
+  const existingId = mode === 'edit' && name ? `${kind}:${schemaStore.currentDatabase}:${name}` : '';
+  let editor = existingId ? openedObjectEditors.value.find((item) => item.id === existingId) : null;
+  if (!editor) {
+    editor = buildObjectEditor(kind, mode, name);
+    openedObjectEditors.value.push(editor);
+  }
+  activeWorkbench.value = 'objects';
+  activeObjectTab.value = 'editor';
+  activeEditorId.value = editor.id;
+}
+
+function activateObjectEditor(editorId: string) {
+  if (!openedObjectEditors.value.some((editor) => editor.id === editorId)) return;
+  activeWorkbench.value = 'objects';
+  activeObjectTab.value = 'editor';
+  activeEditorId.value = editorId;
+}
+
+function closeObjectEditor(editorId: string) {
+  const closingActive = activeEditorId.value === editorId;
+  const closedIndex = openedObjectEditors.value.findIndex((editor) => editor.id === editorId);
+  openedObjectEditors.value = openedObjectEditors.value.filter((editor) => editor.id !== editorId);
+  if (!closingActive) return;
+  const nextEditor = openedObjectEditors.value[Math.max(0, closedIndex - 1)] || openedObjectEditors.value[0];
+  if (nextEditor) {
+    activeEditorId.value = nextEditor.id;
+    activeObjectTab.value = 'editor';
+    return;
+  }
+  activeEditorId.value = '';
+  activeObjectTab.value = 'objects';
+}
+
+function handleObjectDoubleClick(object: BrowserObjectRow) {
+  if (object.kind === 'table') {
+    void openTableObject(object.name);
+    return;
+  }
+  if (object.kind === 'view' || object.kind === 'function') {
+    openObjectEditor(object.kind, { mode: 'edit', name: object.name });
+  }
+}
+
+async function executeEditorQuery(editor: ObjectEditorTab) {
+  if (!connection.value || !editor.querySql.trim()) return;
+  editor.executing = true;
+  try {
+    const request: SqlExecuteRequest = {
+      sql: editor.querySql.trim(),
+      databaseName: schemaStore.currentDatabase || undefined
+    };
+    editor.result = await executeSql(connection.value.connectionId, request);
+  } catch (error) {
+    showToast('error', 'SQL 执行失败', (error as Error).message);
+  } finally {
+    editor.executing = false;
+  }
+}
+
+function runEditorQuery(editor: ObjectEditorTab, sql: string) {
+  editor.querySql = sql;
+  void executeEditorQuery(editor);
+}
+
+function runActiveEditorQuery(sql: string) {
+  if (!activeObjectEditor.value) return;
+  runEditorQuery(activeObjectEditor.value, sql);
+}
+
+async function submitObjectEditor(editor: ObjectEditorTab) {
+  if (!connection.value || !schemaStore.currentDatabase) return;
+  if (editor.kind !== 'view') return;
+  const inferredName = inferViewNameFromSql(editor.definitionSql);
+  const viewName = (editor.name || inferredName).trim();
+  const viewDefinition = normalizeViewDefinition(editor.definitionSql);
+  if (!viewName || !viewDefinition) {
+    showToast('error', '创建视图失败', '请填写视图名和 SELECT 定义语句');
+    return;
+  }
+  const successMessage = editor.mode === 'create' ? '视图已创建' : '视图已保存';
+  await guarded(async () => {
+    await createView(connection.value!.connectionId, schemaStore.currentDatabase, {
+      viewName,
+      viewDefinition,
+      comment: ''
+    });
+    editor.name = viewName;
+    editor.mode = 'edit';
+    editor.id = `view:${schemaStore.currentDatabase}:${viewName}`;
+    activeEditorId.value = editor.id;
+    editor.querySql = viewQueryTemplate(viewName);
+    schemaStore.views = await listViews(connection.value!.connectionId, schemaStore.currentDatabase);
+    activeObjectFolder.value = 'views';
+  }, successMessage);
+}
+
+async function openTableObject(tableName: string) {
+  if (activeObjectFolder.value !== 'tables') return;
+  if (!openedTableNames.value.includes(tableName)) {
+    openedTableNames.value.push(tableName);
+  }
+  await activateTableTab(tableName);
+}
+
+async function activateTableTab(tableName: string) {
+  if (!openedTableNames.value.includes(tableName)) return;
+  await chooseTable(tableName);
+  activeObjectTab.value = 'table';
+}
+
+async function openSelectedTable() {
+  if (!selectedTableObject.value) return;
+  await openTableObject(selectedTableObject.value);
+}
+
+async function modifySelectedTable() {
+  if (!selectedTableObject.value) return;
+  await openTableObject(selectedTableObject.value);
+  openModifyDialog();
+}
+
+async function removeSelectedTable() {
+  if (!selectedTableObject.value) return;
+  await chooseTable(selectedTableObject.value);
+  await removeTable();
+}
+
+async function closeTableObjectTab(tableName: string) {
+  const closingActiveTab = schemaStore.currentTable === tableName;
+  const closedIndex = openedTableNames.value.indexOf(tableName);
+  openedTableNames.value = openedTableNames.value.filter((name) => name !== tableName);
+
+  if (!closingActiveTab) return;
+
+  currentIndexes.value = [];
+  const nextTableName = openedTableNames.value[Math.max(0, closedIndex - 1)] || openedTableNames.value[0] || '';
+  if (nextTableName) {
+    await chooseTable(nextTableName);
+    activeObjectTab.value = 'table';
+    return;
+  }
+
+  activeObjectTab.value = 'objects';
+  selectTable('');
+  schemaStore.tableDetail = null;
 }
 
 async function loadIndexes() {
@@ -454,6 +886,13 @@ async function submitDatabase() {
   }, '数据库配置已保存');
 }
 
+async function downloadDatabaseSql() {
+  if (!connection.value || !schemaStore.currentDatabase) return;
+  await guarded(async () => {
+    await exportDatabase(connection.value!.connectionId, schemaStore.currentDatabase);
+  }, 'SQL 文件已生成');
+}
+
 async function removeDatabase() {
   if (!connection.value || !schemaStore.currentDatabase) return;
   const confirmed = await askConfirm({
@@ -481,18 +920,30 @@ async function submitTable() {
 
 async function removeTable() {
   if (!connection.value || !schemaStore.currentDatabase || !schemaStore.currentTable) return;
+  const removedTableName = schemaStore.currentTable;
   const confirmed = await askConfirm({
     title: '删除数据表',
-    description: `确认删除数据表 ${schemaStore.currentTable}？表结构和数据都会被移除。`,
+    description: `确认删除数据表 ${removedTableName}？表结构和数据都会被移除。`,
     confirmText: '确认删除'
   });
   if (!confirmed) return;
   await guarded(async () => {
-    await dropTable(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable);
-    schemaStore.currentTable = '';
-    schemaStore.tableDetail = null;
-    schemaStore.rows = { page: 1, pageSize: 20, total: 0, records: [] };
+    await dropTable(connection.value!.connectionId, schemaStore.currentDatabase, removedTableName);
+    const removedIndex = openedTableNames.value.indexOf(removedTableName);
+    openedTableNames.value = openedTableNames.value.filter((name) => name !== removedTableName);
     schemaStore.tables = await listTables(connection.value!.connectionId, schemaStore.currentDatabase);
+    const nextTableName = openedTableNames.value[Math.max(0, removedIndex - 1)] || openedTableNames.value[0] || '';
+    if (nextTableName) {
+      selectTable(nextTableName);
+      schemaStore.tableDetail = await getTable(connection.value!.connectionId, schemaStore.currentDatabase, nextTableName);
+      schemaStore.rows = await pageRows(connection.value!.connectionId, schemaStore.currentDatabase, nextTableName, 1, 20);
+      activeObjectTab.value = 'table';
+    } else {
+      schemaStore.currentTable = '';
+      schemaStore.tableDetail = null;
+      activeObjectTab.value = 'objects';
+      schemaStore.rows = { page: 1, pageSize: 20, total: 0, records: [] };
+    }
   }, '数据表已删除');
 }
 
@@ -721,22 +1172,24 @@ watch(() => activeTab.value, async (val) => {
 
             <div v-if="database.name === schemaStore.currentDatabase" class="ml-7 mt-1 grid gap-0.5 border-l border-slate-200 pl-2">
               <!-- 表 -->
-              <FolderRow :dbName="database.name" folder="tables" :icon="Table2" label="表" :count="schemaStore.tables.length" :items="schemaStore.tables" itemKey="name" @select="chooseTable" />
+              <FolderRow :dbName="database.name" folder="tables" :icon="Table2" label="表" :count="tableFolderCount" :items="tableFolderItems" itemKey="name" itemLabelKey="displayName" :active="activeObjectFolder === 'tables' && activeObjectTab === 'objects' && activeWorkbench === 'objects'" @open="showObjectFolder" @select="(name: string, item: Record<string, unknown>) => { showObjectFolder('tables'); selectObject(name, item.kind as BrowserObjectKind); }" />
 
               <!-- 视图 -->
-              <FolderRow :dbName="database.name" folder="views" :icon="Braces" label="视图" :count="schemaStore.views.length" :items="schemaStore.views" itemKey="name" @select="(name: string) => { currentView = name; }" />
-
-              <!-- 存储过程 -->
-              <FolderRow :dbName="database.name" folder="procedures" :icon="Code" label="存储过程" :count="schemaStore.procedures.length" :items="schemaStore.procedures" itemKey="name" />
+              <FolderRow :dbName="database.name" folder="views" :icon="Braces" label="视图" :count="schemaStore.views.length" :items="schemaStore.views" itemKey="name" :active="activeObjectFolder === 'views' && activeObjectTab === 'objects' && activeWorkbench === 'objects'" @open="showObjectFolder" @select="(name: string) => { showObjectFolder('views'); selectObject(name, 'view'); }" />
 
               <!-- 函数 -->
-              <FolderRow :dbName="database.name" folder="functions" :icon="FileCode" label="函数" :count="schemaStore.functions.length" :items="schemaStore.functions" itemKey="name" />
+              <FolderRow :dbName="database.name" folder="functions" :icon="FileCode" label="函数" :count="schemaStore.functions.length" :items="schemaStore.functions" itemKey="name" :active="activeObjectFolder === 'functions' && activeObjectTab === 'objects' && activeWorkbench === 'objects'" @open="showObjectFolder" @select="(name: string) => { showObjectFolder('functions'); selectObject(name, 'function'); }" />
 
-              <!-- 触发器 -->
-              <FolderRow :dbName="database.name" folder="triggers" :icon="Zap" label="触发器" :count="schemaStore.triggers.length" :items="schemaStore.triggers" itemKey="name" />
-
-              <!-- 事件 -->
-              <FolderRow :dbName="database.name" folder="events" :icon="Clock" label="事件" :count="schemaStore.events.length" :items="schemaStore.events" itemKey="name" />
+              <!-- 查询 -->
+              <button
+                class="flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs font-semibold text-slate-500 transition-colors hover:bg-slate-100"
+                :class="{ 'bg-teal-50 text-teal-800': activeObjectFolder === 'queries' && activeObjectTab === 'objects' && activeWorkbench === 'objects' }"
+                type="button"
+                @click="showObjectFolder('queries')"
+              >
+                <Code :size="13" class="shrink-0 text-slate-400" />
+                <span class="flex-1 truncate">查询</span>
+              </button>
             </div>
           </div>
         </div>
@@ -786,7 +1239,46 @@ watch(() => activeTab.value, async (val) => {
       </header>
 
       <div v-if="activeWorkbench === 'objects'" class="grid gap-4 p-5">
-        <div class="grid gap-3 md:grid-cols-3">
+        <div class="flex min-h-10 items-end gap-0 overflow-x-auto border-b border-slate-200 bg-white">
+          <button
+            class="flex min-h-10 items-center gap-2 border-r border-slate-200 px-4 text-sm font-semibold"
+            :class="activeObjectTab === 'objects' ? 'border-t-2 border-t-teal-500 bg-white text-slate-950' : 'bg-slate-50 text-slate-500 hover:bg-white'"
+            type="button"
+            @click="activeObjectTab = 'objects'"
+          >
+            对象
+          </button>
+          <button
+            v-for="tableName in openedTableNames"
+            :key="tableName"
+            class="flex min-h-10 items-center gap-2 border-r border-slate-200 px-4 text-sm font-semibold"
+            :class="activeObjectTab === 'table' && schemaStore.currentTable === tableName ? 'border-t-2 border-t-teal-500 bg-white text-slate-950' : 'bg-slate-50 text-slate-500 hover:bg-white'"
+            type="button"
+            @click="activateTableTab(tableName)"
+          >
+            <Table2 :size="15" />
+            <span class="max-w-[320px] truncate">{{ tableName }} @ {{ schemaStore.currentDatabase }} (local) - 表</span>
+            <span class="grid h-5 w-5 place-items-center rounded hover:bg-slate-200" @click.stop="closeTableObjectTab(tableName)">
+              <X :size="13" />
+            </span>
+          </button>
+          <button
+            v-for="editor in openedObjectEditors"
+            :key="editor.id"
+            class="flex min-h-10 items-center gap-2 border-r border-slate-200 px-4 text-sm font-semibold"
+            :class="activeObjectTab === 'editor' && activeEditorId === editor.id ? 'border-t-2 border-t-teal-500 bg-white text-slate-950' : 'bg-slate-50 text-slate-500 hover:bg-white'"
+            type="button"
+            @click="activateObjectEditor(editor.id)"
+          >
+            <component :is="browserObjectIcons[editor.kind]" :size="15" />
+            <span class="max-w-[320px] truncate">{{ editorTitle(editor) }}</span>
+            <span class="grid h-5 w-5 place-items-center rounded hover:bg-slate-200" @click.stop="closeObjectEditor(editor.id)">
+              <X :size="13" />
+            </span>
+          </button>
+        </div>
+
+        <div v-if="activeObjectTab === 'objects'" class="grid gap-3 md:grid-cols-3">
           <div class="ui-panel p-4">
             <p class="text-sm text-slate-500">数据库</p>
             <strong class="mt-2 block truncate text-2xl text-slate-950">{{ schemaStore.databases.length }}</strong>
@@ -801,7 +1293,7 @@ watch(() => activeTab.value, async (val) => {
           </div>
         </div>
 
-        <div v-if="!schemaStore.currentDatabase" class="ui-empty">
+        <div v-if="activeObjectTab === 'objects' && !schemaStore.currentDatabase" class="ui-empty">
           <div>
             <Database class="mx-auto mb-3 text-slate-400" :size="30" />
             <p class="font-semibold text-slate-700">请选择左侧数据库，或新建一个数据库</p>
@@ -809,14 +1301,22 @@ watch(() => activeTab.value, async (val) => {
           </div>
         </div>
 
-        <template v-else>
-          <section class="ui-card overflow-hidden">
+        <template v-if="schemaStore.currentDatabase">
+          <section v-if="activeObjectTab === 'objects'" class="ui-card overflow-hidden">
             <div class="flex items-center justify-between gap-4 border-b border-slate-200 p-4 max-xl:flex-col max-xl:items-start">
               <div class="min-w-0">
-                <h1 class="truncate text-lg font-semibold text-slate-950">{{ schemaStore.currentDatabase }}</h1>
-                <p class="mt-1 text-sm text-slate-500">数据库配置与表管理</p>
+                <h1 class="truncate text-lg font-semibold text-slate-950">{{ activeObjectLabel }}</h1>
+                <p class="mt-1 text-sm text-slate-500">{{ activeObjectDescription }}</p>
               </div>
-              <div class="flex flex-wrap gap-2">
+              <div v-if="activeObjectFolder === 'tables'" class="flex flex-wrap gap-2">
+                <button class="ui-button ui-button-secondary" type="button" :disabled="!selectedTableObject || loading" @click="openSelectedTable">
+                  <FolderOpen />
+                  打开表
+                </button>
+                <button class="ui-button ui-button-secondary" type="button" :disabled="!selectedTableObject || loading" @click="modifySelectedTable">
+                  <Pencil />
+                  设计表
+                </button>
                 <button class="ui-button ui-button-primary" type="button" @click="openSqlWorkbench">
                   <Code />
                   SQL 查询
@@ -824,6 +1324,10 @@ watch(() => activeTab.value, async (val) => {
                 <button class="ui-button ui-button-secondary" type="button" @click="openDatabaseDialog('edit')">
                   <Settings2 />
                   库配置
+                </button>
+                <button class="ui-button ui-button-secondary" type="button" :disabled="loading" @click="downloadDatabaseSql">
+                  <FileDown />
+                  导出 SQL
                 </button>
                 <button class="ui-button ui-button-danger" type="button" @click="removeDatabase">
                   <Trash2 />
@@ -833,13 +1337,27 @@ watch(() => activeTab.value, async (val) => {
                   <CirclePlus />
                   创建表
                 </button>
-                <button class="ui-button ui-button-secondary" type="button" :disabled="!schemaStore.currentTable || loading" @click="openModifyDialog">
-                  <Pencil />
-                  修改表
-                </button>
-                <button class="ui-button ui-button-danger" type="button" :disabled="!schemaStore.currentTable" @click="removeTable">
+                <button class="ui-button ui-button-danger" type="button" :disabled="!selectedTableObject" @click="removeSelectedTable">
                   <Trash2 />
                   删除表
+                </button>
+              </div>
+              <div v-else-if="activeObjectFolder === 'views'" class="flex flex-wrap gap-2">
+                <button class="ui-button ui-button-primary" type="button" @click="openObjectEditor('view', { mode: 'create' })">
+                  <CirclePlus />
+                  创建视图
+                </button>
+              </div>
+              <div v-else-if="activeObjectFolder === 'functions'" class="flex flex-wrap gap-2">
+                <button class="ui-button ui-button-primary" type="button" @click="openObjectEditor('function', { mode: 'create' })">
+                  <CirclePlus />
+                  创建函数
+                </button>
+              </div>
+              <div v-else-if="activeObjectFolder === 'queries'" class="flex flex-wrap gap-2">
+                <button class="ui-button ui-button-primary" type="button" @click="openObjectEditor('query', { mode: 'create' })">
+                  <CirclePlus />
+                  创建查询
                 </button>
               </div>
             </div>
@@ -849,28 +1367,34 @@ watch(() => activeTab.value, async (val) => {
                 <table class="ui-table">
                   <thead>
                     <tr>
-                      <th>表名</th>
-                      <th>备注</th>
-                      <th>预估行数</th>
-                      <th>创建时间</th>
+                      <th>名称</th>
+                      <th>类型</th>
+                      <th>说明</th>
+                      <th>信息</th>
                       <th>更新时间</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr
-                      v-for="table in schemaStore.tables"
-                      :key="table.name"
-                      :class="{ 'is-active': table.name === schemaStore.currentTable }"
-                      @click="chooseTable(table.name)"
+                      v-for="object in browserObjectRows"
+                      :key="`${activeObjectFolder}-${object.kind}-${object.name}`"
+                      :class="{ 'is-active': (object.name === selectedObjectName && object.kind === selectedObjectKind) || (object.kind === 'table' && object.name === schemaStore.currentTable) }"
+                      @click="selectObject(object.name, object.kind)"
+                      @dblclick="handleObjectDoubleClick(object)"
                     >
-                      <td class="font-semibold text-teal-700">{{ table.name }}</td>
-                      <td class="truncate-cell text-slate-600">{{ table.comment || '-' }}</td>
-                      <td>{{ table.rowsCount }}</td>
-                      <td class="text-slate-500">{{ table.createTime || '-' }}</td>
-                      <td class="text-slate-500">{{ table.updateTime || '-' }}</td>
+                      <td class="font-semibold text-teal-700">
+                        <span class="inline-flex items-center gap-2">
+                          <component :is="browserObjectIcons[object.kind]" :size="15" />
+                          {{ object.name }}
+                        </span>
+                      </td>
+                      <td>{{ object.type }}</td>
+                      <td class="truncate-cell text-slate-600">{{ object.description }}</td>
+                      <td>{{ object.meta }}</td>
+                      <td class="text-slate-500">{{ object.time }}</td>
                     </tr>
-                    <tr v-if="!schemaStore.tables.length">
-                      <td colspan="5" class="text-center text-slate-500">暂无数据表</td>
+                    <tr v-if="!browserObjectRows.length">
+                      <td colspan="5" class="text-center text-slate-500">暂无{{ activeObjectLabel }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -878,7 +1402,7 @@ watch(() => activeTab.value, async (val) => {
             </div>
           </section>
 
-          <section class="ui-card overflow-hidden">
+          <section v-if="activeObjectTab === 'table' && schemaStore.currentTable && openedTableNames.includes(schemaStore.currentTable)" class="ui-card overflow-hidden">
             <div class="flex items-center justify-between gap-4 border-b border-slate-200 p-4 max-lg:flex-col max-lg:items-start">
               <div class="min-w-0">
                 <h2 class="truncate text-lg font-semibold text-slate-950">{{ schemaStore.currentTable || '表详情' }}</h2>
@@ -1069,6 +1593,97 @@ watch(() => activeTab.value, async (val) => {
                   </div>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <section v-if="activeObjectTab === 'editor' && activeObjectEditor" class="ui-card overflow-hidden">
+            <div class="flex items-center justify-between gap-4 border-b border-slate-200 p-4 max-lg:flex-col max-lg:items-start">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <component :is="browserObjectIcons[activeObjectEditor.kind]" class="text-teal-700" :size="18" />
+                  <h2 class="truncate text-lg font-semibold text-slate-950">{{ editorTitle(activeObjectEditor) }}</h2>
+                  <span class="ui-badge">{{ activeObjectEditor.mode === 'create' ? '新建' : '已存在' }}</span>
+                </div>
+                <p class="mt-1 text-sm text-slate-500">
+                  {{ sqlConnectionLabel }}
+                </p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  v-if="activeObjectEditor.kind === 'view'"
+                  class="ui-button ui-button-primary"
+                  type="button"
+                  :disabled="loading"
+                  @click="submitObjectEditor(activeObjectEditor)"
+                >
+                  <Save />
+                  {{ activeObjectEditor.mode === 'create' ? '创建视图' : '保存视图' }}
+                </button>
+                <button
+                  v-else-if="activeObjectEditor.kind === 'function'"
+                  class="ui-button ui-button-secondary"
+                  type="button"
+                  disabled
+                  title="当前后端 SQL 执行接口仅允许查询类语句，函数保存需要后续新增 DDL 接口"
+                >
+                  <Save />
+                  保存函数
+                </button>
+                <button class="ui-button ui-button-primary" type="button" :disabled="activeObjectEditor.executing || !activeObjectEditor.querySql.trim()" @click="executeEditorQuery(activeObjectEditor)">
+                  <Play />
+                  执行查询
+                </button>
+              </div>
+            </div>
+
+            <div class="grid gap-4 p-4">
+              <div v-if="activeObjectEditor.kind !== 'query'" class="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
+                <div>
+                  <label class="ui-label" :for="`object-editor-name-${activeObjectEditor.id}`">{{ objectEditorLabels[activeObjectEditor.kind] }}名</label>
+                  <input
+                    :id="`object-editor-name-${activeObjectEditor.id}`"
+                    v-model.trim="activeObjectEditor.name"
+                    class="ui-input"
+                    :disabled="activeObjectEditor.mode === 'edit'"
+                    :placeholder="activeObjectEditor.kind === 'view' ? 'view_name' : 'function_name'"
+                  />
+                </div>
+                <div class="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  <span class="font-semibold text-slate-950">数据库</span>
+                  <span class="ml-2">{{ schemaStore.currentDatabase }}</span>
+                  <span class="mx-2 text-slate-300">/</span>
+                  <span>{{ activeObjectEditor.kind === 'view' ? 'CREATE VIEW' : 'CREATE FUNCTION' }}</span>
+                </div>
+              </div>
+
+              <div v-if="activeObjectEditor.kind !== 'query'" class="grid gap-2">
+                <div class="flex items-center justify-between gap-3">
+                  <h3 class="font-semibold text-slate-950">{{ activeObjectEditor.kind === 'view' ? '视图定义 SQL' : '函数定义 SQL' }}</h3>
+                  <span class="text-xs text-slate-500">{{ activeObjectEditor.kind === 'view' ? 'CREATE OR REPLACE VIEW' : 'MySQL FUNCTION' }}</span>
+                </div>
+                <div class="h-[280px] min-h-[220px]">
+                  <SqlEditor
+                    v-model="activeObjectEditor.definitionSql"
+                    :connection-id="connection?.connectionId || ''"
+                  />
+                </div>
+              </div>
+
+              <div class="grid gap-2">
+                <div class="flex items-center justify-between gap-3">
+                  <h3 class="font-semibold text-slate-950">{{ activeObjectEditor.kind === 'function' ? '测试查询 SQL' : '查询 SQL' }}</h3>
+                  <span class="text-xs text-slate-500">SELECT</span>
+                </div>
+                <div class="h-[240px] min-h-[200px]">
+                  <SqlEditor
+                    v-model="activeObjectEditor.querySql"
+                    :connection-id="connection?.connectionId || ''"
+                    @execute="runActiveEditorQuery"
+                  />
+                </div>
+              </div>
+
+              <SqlResultPanel :result="activeObjectEditor.result" :loading="activeObjectEditor.executing" />
             </div>
           </section>
 

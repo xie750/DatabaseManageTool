@@ -3,9 +3,15 @@ package com.example.webmysql.controller;
 import com.example.webmysql.common.ApiResponse;
 import com.example.webmysql.dto.database.CreateDatabaseRequest;
 import com.example.webmysql.dto.database.UpdateDatabaseRequest;
+import com.example.webmysql.service.DatabaseExportFile;
+import com.example.webmysql.service.DatabaseExportService;
 import com.example.webmysql.service.DatabaseService;
 import com.example.webmysql.vo.DatabaseVO;
 import jakarta.validation.Valid;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,7 +21,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -23,9 +31,12 @@ import java.util.Map;
 @RequestMapping("/api/connections/{connectionId}/databases")
 public class DatabaseController {
     private final DatabaseService databaseService;
+    private final DatabaseExportService databaseExportService;
 
-    public DatabaseController(DatabaseService databaseService) {
+    public DatabaseController(DatabaseService databaseService,
+                              DatabaseExportService databaseExportService) {
         this.databaseService = databaseService;
+        this.databaseExportService = databaseExportService;
     }
 
     @GetMapping
@@ -54,6 +65,20 @@ public class DatabaseController {
                                   @RequestParam(defaultValue = "false") boolean confirm) {
         databaseService.dropDatabase(connectionId, databaseName, confirm);
         return ApiResponse.ok(null);
+    }
+
+    @GetMapping("/{databaseName}/export")
+    public ResponseEntity<StreamingResponseBody> export(@PathVariable String connectionId,
+                                                        @PathVariable String databaseName) {
+        DatabaseExportFile exportFile = databaseExportService.prepareExport(connectionId, databaseName);
+        ContentDisposition disposition = ContentDisposition.attachment()
+                .filename(exportFile.getFilename(), StandardCharsets.UTF_8)
+                .build();
+        StreamingResponseBody body = outputStream -> databaseExportService.writeExport(exportFile, outputStream);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .contentType(MediaType.parseMediaType("application/sql; charset=UTF-8"))
+                .body(body);
     }
 
     @GetMapping("/{databaseName}/procedures")

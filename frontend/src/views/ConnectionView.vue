@@ -143,9 +143,9 @@ async function connect() {
 
 <template>
   <main class="min-h-dvh overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">
-    <div class="mx-auto grid min-h-[calc(100dvh-48px)] max-w-7xl items-center gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(420px,460px)]">
-      <section class="min-w-0">
-        <div class="min-w-0">
+    <div class="mx-auto grid min-h-[calc(100dvh-48px)] max-w-7xl content-center items-center gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(420px,460px)]">
+      <section class="min-w-0 xl:self-stretch">
+        <div class="flex h-full min-w-0 flex-col">
           <div class="mb-9 flex min-w-0 items-center gap-3">
             <div class="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-teal-200 bg-white text-teal-700 shadow-sm">
               <Database :size="22" />
@@ -156,7 +156,7 @@ async function connect() {
             </div>
           </div>
 
-          <div class="mb-5 inline-flex max-w-full items-center gap-2 rounded-full border border-slate-200 bg-white/90 px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm">
+          <div class="mb-5 inline-flex w-full max-w-2xl self-start items-center gap-2 rounded-full border border-slate-200 bg-white/90 px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm">
             <Activity :size="14" />
             面向开发和运维的轻量级 MySQL 工作台
           </div>
@@ -177,26 +177,26 @@ async function connect() {
             连接后直接进入数据库工作台，浏览对象、编辑结构、查看数据都在同一个清爽界面里完成。
           </p>
 
-          <div class="mt-8 grid max-w-2xl min-w-0 gap-3 sm:grid-cols-3">
-            <div class="flex min-w-0 items-start gap-3 rounded-lg border border-slate-200 bg-white/75 p-3">
-              <Server class="mt-0.5 shrink-0 text-teal-700" :size="18" />
+          <div class="mt-8 grid max-w-2xl min-w-0 gap-3 sm:grid-cols-3 xl:flex-1 xl:auto-rows-fr">
+            <div class="flex min-h-[136px] min-w-0 flex-col items-start justify-center rounded-lg border border-slate-200 bg-white/75 p-4">
+              <Server class="mb-3 shrink-0 text-teal-700" :size="22" />
               <div class="min-w-0">
-                <h2 class="whitespace-nowrap text-sm font-semibold text-slate-950">实例浏览</h2>
-                <p class="mt-1 text-xs leading-5 text-slate-500">库表对象统一加载</p>
+                <h2 class="whitespace-nowrap text-base font-semibold text-slate-950">实例浏览</h2>
+                <p class="mt-2 text-sm leading-6 text-slate-500">连接后统一加载数据库和表对象。</p>
               </div>
             </div>
-            <div class="flex min-w-0 items-start gap-3 rounded-lg border border-slate-200 bg-white/75 p-3">
-              <BadgeCheck class="mt-0.5 shrink-0 text-emerald-700" :size="18" />
+            <div class="flex min-h-[136px] min-w-0 flex-col items-start justify-center rounded-lg border border-slate-200 bg-white/75 p-4">
+              <BadgeCheck class="mb-3 shrink-0 text-emerald-700" :size="22" />
               <div class="min-w-0">
-                <h2 class="whitespace-nowrap text-sm font-semibold text-slate-950">结构编辑</h2>
-                <p class="mt-1 text-xs leading-5 text-slate-500">字段和约束集中处理</p>
+                <h2 class="whitespace-nowrap text-base font-semibold text-slate-950">结构编辑</h2>
+                <p class="mt-2 text-sm leading-6 text-slate-500">建库、建表、字段约束集中处理。</p>
               </div>
             </div>
-            <div class="flex min-w-0 items-start gap-3 rounded-lg border border-slate-200 bg-white/75 p-3">
-              <ShieldCheck class="mt-0.5 shrink-0 text-amber-700" :size="18" />
+            <div class="flex min-h-[136px] min-w-0 flex-col items-start justify-center rounded-lg border border-slate-200 bg-white/75 p-4">
+              <ShieldCheck class="mb-3 shrink-0 text-amber-700" :size="22" />
               <div class="min-w-0">
-                <h2 class="whitespace-nowrap text-sm font-semibold text-slate-950">高危保护</h2>
-                <p class="mt-1 text-xs leading-5 text-slate-500">危险操作二次确认</p>
+                <h2 class="whitespace-nowrap text-base font-semibold text-slate-950">高危保护</h2>
+                <p class="mt-2 text-sm leading-6 text-slate-500">删除和修改类操作保留确认路径。</p>
               </div>
             </div>
           </div>

@@ -34,10 +34,7 @@ export const schemaStore = reactive<{
 export const folderState = reactive<Record<string, {
   tables: boolean;
   views: boolean;
-  procedures: boolean;
   functions: boolean;
-  triggers: boolean;
-  events: boolean;
 }>>({});
 
 export function selectDatabase(databaseName: string) {
