@@ -16,6 +16,7 @@ import {
   FolderOpen,
   Info,
   LogOut,
+  Network,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
@@ -52,6 +53,7 @@ import FolderRow from '../components/tree/FolderRow.vue';
 import SqlEditor from '../components/sql/SqlEditor.vue';
 import SqlHistoryPanel from '../components/sql/SqlHistoryPanel.vue';
 import SqlResultPanel from '../components/sql/SqlResultPanel.vue';
+import ErDiagramView from '../components/er/ErDiagramView.vue';
 import type { ColumnDefinition, CreateTableRequest, TableOperation } from '../types/table';
 import { TableOperationType } from '../types/table';
 import type { RowData } from '../types/data';
@@ -103,6 +105,7 @@ const route = useRoute();
 const loading = ref(false);
 const activeWorkbench = ref<'objects' | 'sql'>('objects');
 const activeObjectTab = ref<'objects' | 'table' | 'editor'>('objects');
+const tableDisplayMode = ref<'list' | 'er'>('list');
 const activeTab = ref<'structure' | 'data' | 'indexes'>('structure');
 const activeObjectFolder = ref<ObjectFolder>('tables');
 const openedTableNames = ref<string[]>([]);
@@ -784,6 +787,7 @@ async function chooseDatabase(databaseName: string) {
     selectedObjectName.value = '';
     selectedObjectKind.value = '';
     activeObjectTab.value = 'objects';
+    tableDisplayMode.value = 'list';
     return;
   }
   await guarded(async () => {
@@ -795,6 +799,7 @@ async function chooseDatabase(databaseName: string) {
     selectedObjectKind.value = '';
     activeObjectTab.value = 'objects';
     activeObjectFolder.value = 'tables';
+    tableDisplayMode.value = 'list';
     schemaStore.tables = await listTables(connection.value!.connectionId, databaseName);
     schemaStore.views = await listViews(connection.value!.connectionId, databaseName);
     await loadDatabaseObjects();
@@ -823,6 +828,9 @@ function showObjectFolder(folder: ObjectFolder) {
   activeObjectFolder.value = folder;
   selectedObjectName.value = '';
   selectedObjectKind.value = '';
+  if (folder !== 'tables') {
+    tableDisplayMode.value = 'list';
+  }
 }
 
 function selectObject(name: string, kind?: BrowserObjectKind) {
@@ -830,6 +838,16 @@ function selectObject(name: string, kind?: BrowserObjectKind) {
   selectedObjectName.value = name;
   selectedObjectKind.value = resolvedKind;
   currentView.value = resolvedKind === 'view' ? name : '';
+}
+
+function selectTableFromDiagram(tableName: string) {
+  selectObject(tableName, 'table');
+}
+
+async function openTableFromDiagram(tableName: string) {
+  showObjectFolder('tables');
+  selectObject(tableName, 'table');
+  await openTableObject(tableName);
 }
 
 function editorTitle(editor: ObjectEditorTab) {
@@ -1725,7 +1743,8 @@ watch(() => activeTab.value, async (val) => {
         </div>
       </header>
 
-      <div v-if="activeWorkbench === 'objects'" class="grid gap-4 p-5">
+      <div v-if="activeWorkbench === 'objects'" class="object-workbench">
+        <div class="object-workbench-body">
         <div class="flex min-h-10 items-end gap-0 overflow-x-auto border-b border-slate-200 bg-white">
           <button
             class="flex min-h-10 items-center gap-2 border-r border-slate-200 px-4 text-sm font-semibold"
@@ -1763,21 +1782,6 @@ watch(() => activeTab.value, async (val) => {
               <X :size="13" />
             </span>
           </button>
-        </div>
-
-        <div v-if="activeObjectTab === 'objects'" class="grid gap-3 md:grid-cols-3">
-          <div class="ui-panel p-4">
-            <p class="text-sm text-slate-500">数据库</p>
-            <strong class="mt-2 block truncate text-2xl text-slate-950">{{ schemaStore.databases.length }}</strong>
-          </div>
-          <div class="ui-panel p-4">
-            <p class="text-sm text-slate-500">当前表数量</p>
-            <strong class="mt-2 block truncate text-2xl text-slate-950">{{ schemaStore.tables.length }}</strong>
-          </div>
-          <div class="ui-panel p-4">
-            <p class="text-sm text-slate-500">当前对象</p>
-            <strong class="mt-2 block truncate text-2xl text-slate-950">{{ currentObjectLabel }}</strong>
-          </div>
         </div>
 
         <div v-if="activeObjectTab === 'objects' && !schemaStore.currentDatabase" class="ui-empty">
@@ -1853,7 +1857,7 @@ watch(() => activeTab.value, async (val) => {
               </div>
             </div>
 
-            <div class="p-4">
+            <div v-if="activeObjectFolder !== 'tables' || tableDisplayMode === 'list'" class="p-4">
               <div class="ui-table-wrap max-h-[310px]">
                 <table class="ui-table">
                   <thead>
@@ -1898,6 +1902,15 @@ watch(() => activeTab.value, async (val) => {
                 </table>
               </div>
             </div>
+
+            <ErDiagramView
+              v-else-if="connection"
+              :connection-id="connection.connectionId"
+              :database-name="schemaStore.currentDatabase"
+              :selected-table="selectedTableObject"
+              @select-table="selectTableFromDiagram"
+              @open-table="openTableFromDiagram"
+            />
           </section>
 
           <section v-if="activeObjectTab === 'table' && schemaStore.currentTable && openedTableNames.includes(schemaStore.currentTable)" class="ui-card overflow-hidden">
@@ -2277,6 +2290,41 @@ watch(() => activeTab.value, async (val) => {
             </div>
           </section>
         </template>
+        </div>
+
+        <div v-if="activeObjectTab === 'objects' && activeObjectFolder === 'tables' && schemaStore.currentDatabase" class="object-view-statusbar">
+          <div class="object-view-count">{{ schemaStore.tables.length }} 表</div>
+          <div class="object-view-context">
+            <span>
+              <Database :size="15" />
+              local
+            </span>
+            <span>
+              <Database :size="15" />
+              {{ schemaStore.currentDatabase }}
+            </span>
+          </div>
+          <div class="object-view-switch" aria-label="表展示方式">
+            <button
+              type="button"
+              title="列表视图"
+              aria-label="列表视图"
+              :class="{ 'is-active': tableDisplayMode === 'list' }"
+              @click="tableDisplayMode = 'list'"
+            >
+              <Rows3 :size="16" />
+            </button>
+            <button
+              type="button"
+              title="ER 图视图"
+              aria-label="ER 图视图"
+              :class="{ 'is-active': tableDisplayMode === 'er' }"
+              @click="tableDisplayMode = 'er'"
+            >
+              <Network :size="16" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <div v-else class="flex min-h-0 flex-1 flex-col">
