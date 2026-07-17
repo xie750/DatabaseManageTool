@@ -1,24 +1,32 @@
-import { request, unwrap } from './request';
+import { pathSegment, request, unwrap } from './request';
 import type { CreateDatabaseRequest, DatabaseVO, UpdateDatabaseRequest } from '../types/database';
 
+function databasesPath(connectionId: string) {
+  return `/connections/${pathSegment(connectionId)}/databases`;
+}
+
+function databasePath(connectionId: string, databaseName: string) {
+  return `${databasesPath(connectionId)}/${pathSegment(databaseName)}`;
+}
+
 export function listDatabases(connectionId: string) {
-  return unwrap<DatabaseVO[]>(request.get(`/connections/${connectionId}/databases`));
+  return unwrap<DatabaseVO[]>(request.get(databasesPath(connectionId)));
 }
 
 export function createDatabase(connectionId: string, data: CreateDatabaseRequest) {
-  return unwrap<void>(request.post(`/connections/${connectionId}/databases`, data));
+  return unwrap<void>(request.post(databasesPath(connectionId), data));
 }
 
 export function updateDatabase(connectionId: string, databaseName: string, data: UpdateDatabaseRequest) {
-  return unwrap<void>(request.put(`/connections/${connectionId}/databases/${databaseName}`, data));
+  return unwrap<void>(request.put(databasePath(connectionId, databaseName), data));
 }
 
 export function dropDatabase(connectionId: string, databaseName: string) {
-  return unwrap<void>(request.delete(`/connections/${connectionId}/databases/${databaseName}`, { params: { confirm: true } }));
+  return unwrap<void>(request.delete(databasePath(connectionId, databaseName), { params: { confirm: true } }));
 }
 
 export async function exportDatabase(connectionId: string, databaseName: string) {
-  const response = await request.get<Blob>(`/connections/${connectionId}/databases/${databaseName}/export`, {
+  const response = await request.get<Blob>(`${databasePath(connectionId, databaseName)}/export`, {
     responseType: 'blob',
     timeout: 0
   });
@@ -52,11 +60,11 @@ export async function exportDatabase(connectionId: string, databaseName: string)
 }
 
 export function listProcedures(connectionId: string, databaseName: string) {
-  return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/procedures`));
+  return unwrap<Record<string, unknown>[]>(request.get(`${databasePath(connectionId, databaseName)}/procedures`));
 }
 
 export function listFunctions(connectionId: string, databaseName: string) {
-  return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/functions`));
+  return unwrap<Record<string, unknown>[]>(request.get(`${databasePath(connectionId, databaseName)}/functions`));
 }
 
 export interface CreateFunctionRequest {
@@ -65,19 +73,19 @@ export interface CreateFunctionRequest {
 }
 
 export function createFunction(connectionId: string, databaseName: string, data: CreateFunctionRequest) {
-  return unwrap<void>(request.post(`/connections/${connectionId}/databases/${databaseName}/functions`, data));
+  return unwrap<void>(request.post(`${databasePath(connectionId, databaseName)}/functions`, data));
 }
 
 export function dropFunction(connectionId: string, databaseName: string, functionName: string) {
-  return unwrap<void>(request.delete(`/connections/${connectionId}/databases/${databaseName}/functions/${functionName}`, { params: { confirm: true } }));
+  return unwrap<void>(request.delete(`${databasePath(connectionId, databaseName)}/functions/${pathSegment(functionName)}`, { params: { confirm: true } }));
 }
 
 export function listTriggers(connectionId: string, databaseName: string) {
-  return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/triggers`));
+  return unwrap<Record<string, unknown>[]>(request.get(`${databasePath(connectionId, databaseName)}/triggers`));
 }
 
 export function listEvents(connectionId: string, databaseName: string) {
-  return unwrap<Record<string, unknown>[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/events`));
+  return unwrap<Record<string, unknown>[]>(request.get(`${databasePath(connectionId, databaseName)}/events`));
 }
 
 function parseDownloadFilename(disposition?: string) {

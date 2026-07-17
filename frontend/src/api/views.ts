@@ -1,4 +1,4 @@
-import { request, unwrap } from './request';
+import { pathSegment, request, unwrap } from './request';
 
 export interface ViewVO {
   name: string;
@@ -15,13 +15,13 @@ export interface CreateViewRequest {
 }
 
 export function listViews(connectionId: string, databaseName: string) {
-  return unwrap<ViewVO[]>(request.get(`/connections/${connectionId}/databases/${databaseName}/views`));
+  return unwrap<ViewVO[]>(request.get(`/connections/${pathSegment(connectionId)}/databases/${pathSegment(databaseName)}/views`));
 }
 
 export function createView(connectionId: string, databaseName: string, data: CreateViewRequest) {
-  return unwrap<void>(request.post(`/connections/${connectionId}/databases/${databaseName}/views`, data));
+  return unwrap<void>(request.post(`/connections/${pathSegment(connectionId)}/databases/${pathSegment(databaseName)}/views`, data));
 }
 
 export function dropView(connectionId: string, databaseName: string, viewName: string) {
-  return unwrap<void>(request.delete(`/connections/${connectionId}/databases/${databaseName}/views/${viewName}`, { params: { confirm: true } }));
+  return unwrap<void>(request.delete(`/connections/${pathSegment(connectionId)}/databases/${pathSegment(databaseName)}/views/${pathSegment(viewName)}`, { params: { confirm: true } }));
 }

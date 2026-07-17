@@ -77,7 +77,9 @@ public class DataServiceImpl implements DataService {
             throw new BizException("行数据不能为空");
         }
         List<ColumnVO> columns = context.getAdapter().listColumns(context, databaseName, tableName);
-        Set<String> realColumns = columns.stream().map(ColumnVO::getName).collect(Collectors.toSet());
+        Map<String, ColumnVO> columnsByName = columns.stream()
+                .collect(Collectors.toMap(ColumnVO::getName, column -> column, (first, second) -> first, LinkedHashMap::new));
+        Set<String> realColumns = columnsByName.keySet();
         Set<String> autoIncrementColumns = columns.stream()
                 .filter(column -> Boolean.TRUE.equals(column.getAutoIncrement()))
                 .map(ColumnVO::getName)
@@ -95,12 +97,31 @@ public class DataServiceImpl implements DataService {
                     && (entry.getValue() == null || String.valueOf(entry.getValue()).isBlank())) {
                 continue;
             }
-            filtered.put(entry.getKey(), entry.getValue());
+            ColumnVO column = columnsByName.get(entry.getKey());
+            if (insert && isBlankValue(entry.getValue())
+                    && (Boolean.TRUE.equals(column.getNullable()) || column.getDefaultValue() != null)) {
+                continue;
+            }
+            filtered.put(entry.getKey(), normalizeRowValue(column, entry.getValue()));
         }
         if (filtered.isEmpty()) {
             throw new BizException("没有可保存的有效字段");
         }
         return filtered;
+    }
+
+    private Object normalizeRowValue(ColumnVO column, Object value) {
+        if (!isBlankValue(value)) {
+            return value;
+        }
+        if (Boolean.TRUE.equals(column.getNullable())) {
+            return null;
+        }
+        return value;
+    }
+
+    private boolean isBlankValue(Object value) {
+        return value instanceof String text && text.isBlank();
     }
 
     private String requirePrimaryKey(ConnectionContext context, String databaseName, String tableName, String requestPrimaryKey) {

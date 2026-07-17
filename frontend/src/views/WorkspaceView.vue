@@ -54,7 +54,7 @@ import SqlEditor from '../components/sql/SqlEditor.vue';
 import SqlHistoryPanel from '../components/sql/SqlHistoryPanel.vue';
 import SqlResultPanel from '../components/sql/SqlResultPanel.vue';
 import ErDiagramView from '../components/er/ErDiagramView.vue';
-import type { ColumnDefinition, CreateTableRequest, TableOperation } from '../types/table';
+import type { ColumnDefinition, ColumnVO, CreateTableRequest, TableOperation } from '../types/table';
 import { TableOperationType } from '../types/table';
 import type { RowData } from '../types/data';
 
@@ -214,6 +214,11 @@ const modifyForm = reactive({
 
 const typeOptions = ['int', 'bigint', 'decimal', 'double', 'varchar', 'char', 'text', 'longtext', 'date', 'datetime', 'timestamp', 'time', 'boolean'];
 const connection = computed(() => connectionStore.connection);
+const databaseConsoleName = computed(() => {
+  if (connection.value?.dbType === 'DM') return 'Dameng Console';
+  if (connection.value?.dbType === 'SQL_SERVER') return 'SQL Server Console';
+  return 'MySQL Console';
+});
 const hasFeature = (feature: string) => Boolean(connection.value?.supportedFeatures?.includes(feature));
 const primaryKey = computed(() => schemaStore.tableDetail?.columns.find((column) => column.primaryKey)?.name || '');
 const hasPrimaryKey = computed(() => Boolean(primaryKey.value));
@@ -747,6 +752,37 @@ function setRowForm(row?: RowData | null) {
     const value = row?.[column.name];
     rowForm[column.name] = value == null ? '' : String(value);
   }
+}
+
+function normalizeRowValue(column: ColumnVO, value: unknown) {
+  if (value == null) return null;
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+
+  const type = column.dataType.toLowerCase();
+  if (['int', 'integer', 'bigint', 'smallint', 'mediumint', 'tinyint', 'decimal', 'double', 'float'].includes(type)) {
+    const numericValue = Number(trimmed);
+    return Number.isFinite(numericValue) ? numericValue : trimmed;
+  }
+  if (['bool', 'boolean'].includes(type)) {
+    if (['1', 'true', 'yes'].includes(trimmed.toLowerCase())) return true;
+    if (['0', 'false', 'no'].includes(trimmed.toLowerCase())) return false;
+  }
+  return value;
+}
+
+function buildRowPayload(mode: 'create' | 'edit') {
+  const payload: RowData = {};
+  for (const column of schemaStore.tableDetail?.columns || []) {
+    if (mode === 'create' && column.autoIncrement) continue;
+    const rawValue = rowForm[column.name];
+    if (mode === 'create' && rawValue === '' && (column.nullable || column.defaultValue != null)) {
+      continue;
+    }
+    payload[column.name] = normalizeRowValue(column, rawValue);
+  }
+  return payload;
 }
 
 async function guarded(action: () => Promise<void>, success?: string) {
@@ -1365,7 +1401,7 @@ async function submitRow() {
     if (!confirmed) return;
   }
   await guarded(async () => {
-    const row = { ...rowForm };
+    const row = buildRowPayload(rowDialogMode.value);
     if (rowDialogMode.value === 'create') {
       await insertRow(connection.value!.connectionId, schemaStore.currentDatabase, schemaStore.currentTable, { row });
     } else {
@@ -1713,7 +1749,7 @@ watch(() => activeTab.value, async (val) => {
               <span class="font-semibold text-slate-950">{{ schemaStore.currentTable }}</span>
             </template>
           </div>
-          <p class="mt-1 text-xs text-slate-500">{{ connection?.username }} · MySQL Console</p>
+          <p class="mt-1 text-xs text-slate-500">{{ connection?.username }} · {{ databaseConsoleName }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <div class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">

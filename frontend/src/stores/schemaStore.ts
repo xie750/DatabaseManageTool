@@ -58,3 +58,19 @@ export function selectTable(tableName: string) {
   schemaStore.currentTable = tableName;
   schemaStore.rows = { page: 1, pageSize: 20, total: 0, records: [] };
 }
+
+export function resetSchemaState() {
+  schemaStore.databases = [];
+  schemaStore.tables = [];
+  schemaStore.currentDatabase = '';
+  schemaStore.currentTable = '';
+  schemaStore.tableDetail = null;
+  schemaStore.rows = { page: 1, pageSize: 20, total: 0, records: [] };
+  schemaStore.views = [];
+  schemaStore.procedures = [];
+  schemaStore.functions = [];
+  schemaStore.triggers = [];
+  schemaStore.events = [];
+  schemaStore.savedQueries = [];
+  Object.keys(folderState).forEach((key) => delete folderState[key]);
+}

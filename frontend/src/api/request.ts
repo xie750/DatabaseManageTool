@@ -30,3 +30,7 @@ export async function unwrap<T>(promise: Promise<{ data: ApiResponse<T> }>): Pro
   const response = await promise;
   return response.data.data;
 }
+
+export function pathSegment(value: string | number) {
+  return encodeURIComponent(String(value));
+}

@@ -57,7 +57,7 @@ public class ConnectionServiceImpl implements ConnectionService {
             context.setConnectionKey(connectionKey);
             context.setDbType(dbType);
             context.setDataSource(dataSource);
-            context.setSqlSessionFactory(sqlSessionFactoryBuilder.build(dataSource));
+            context.setSqlSessionFactory(sqlSessionFactoryBuilder.build(dataSource, dbType));
             context.setAdapter(adapter);
             context.setSupportedFeatures(adapter.supportedFeatures());
             registry.put(context);

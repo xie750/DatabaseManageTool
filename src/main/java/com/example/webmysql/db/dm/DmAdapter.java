@@ -15,7 +15,6 @@ import com.example.webmysql.mapper.dm.DmDataMapper;
 import com.example.webmysql.mapper.dm.DmDatabaseMapper;
 import com.example.webmysql.mapper.dm.DmIndexMapper;
 import com.example.webmysql.mapper.dm.DmTableMapper;
-import com.example.webmysql.mapper.dm.DmViewMapper;
 import com.example.webmysql.security.SqlIdentifierValidator;
 import com.example.webmysql.vo.ColumnVO;
 import com.example.webmysql.vo.DatabaseVO;
@@ -26,10 +25,13 @@ import org.apache.ibatis.session.SqlSession;
 import org.springframework.stereotype.Component;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -75,7 +77,29 @@ public class DmAdapter implements DbAdapter {
 
     @Override
     public List<DatabaseVO> listDatabases(ConnectionContext context) {
-        return withMapper(context, DmDatabaseMapper.class, DmDatabaseMapper::listDatabases);
+        try (Connection conn = context.getDataSource().getConnection()) {
+            DatabaseMetaData metadata = conn.getMetaData();
+            List<DatabaseVO> schemas = new ArrayList<>();
+            try (ResultSet rs = metadata.getSchemas()) {
+                while (rs.next()) {
+                    String schemaName = rs.getString("TABLE_SCHEM");
+                    if (isUserSchema(schemaName)) {
+                        DatabaseVO vo = new DatabaseVO();
+                        vo.setName(schemaName);
+                        schemas.add(vo);
+                    }
+                }
+            }
+            if (schemas.isEmpty() && isUserSchema(conn.getSchema())) {
+                DatabaseVO vo = new DatabaseVO();
+                vo.setName(conn.getSchema());
+                schemas.add(vo);
+            }
+            schemas.sort(Comparator.comparing(DatabaseVO::getName));
+            return schemas;
+        } catch (SQLException ex) {
+            throw new BizException("鏁版嵁搴撴煡璇㈠け璐ワ細" + ex.getMessage());
+        }
     }
 
     @Override
@@ -97,26 +121,57 @@ public class DmAdapter implements DbAdapter {
 
     @Override
     public List<TableVO> listTables(ConnectionContext context, String schemaName) {
-        return withMapper(context, DmTableMapper.class,
-                mapper -> mapper.listTables(schemaParam(schemaName)));
+        return listTableLikeObjects(context, schemaName, "TABLE");
     }
 
     @Override
     public List<ColumnVO> listColumns(ConnectionContext context, String schemaName, String tableName) {
-        return withMapper(context, DmTableMapper.class,
-                mapper -> mapper.listColumns(schemaParam(schemaName), objectParam(tableName)));
+        String schema = schemaParam(schemaName);
+        String table = objectParam(tableName);
+        Set<String> primaryKeys = primaryKeyColumns(context, schema, table);
+        List<ColumnVO> columns = new ArrayList<>();
+        try (Connection conn = context.getDataSource().getConnection()) {
+            DatabaseMetaData metadata = conn.getMetaData();
+            try (ResultSet rs = metadata.getColumns(null, schema, table, "%")) {
+                while (rs.next()) {
+                    ColumnVO column = new ColumnVO();
+                    String name = rs.getString("COLUMN_NAME");
+                    String typeName = rs.getString("TYPE_NAME");
+                    int nullable = rs.getInt("NULLABLE");
+                    int columnSize = rs.getInt("COLUMN_SIZE");
+                    int decimalDigits = rs.getInt("DECIMAL_DIGITS");
+                    column.setName(name);
+                    column.setDataType(typeName);
+                    column.setColumnType(columnType(typeName, columnSize, decimalDigits));
+                    column.setPrimaryKey(primaryKeys.contains(name));
+                    column.setAutoIncrement("YES".equalsIgnoreCase(safeString(rs, "IS_AUTOINCREMENT")));
+                    column.setNullable(nullable != DatabaseMetaData.columnNoNulls);
+                    column.setDefaultValue(safeString(rs, "COLUMN_DEF"));
+                    column.setComment(safeString(rs, "REMARKS"));
+                    columns.add(column);
+                }
+            }
+            return columns;
+        } catch (SQLException ex) {
+            throw new BizException("鏁版嵁搴撴煡璇㈠け璐ワ細" + ex.getMessage());
+        }
     }
 
     @Override
     public String findTableComment(ConnectionContext context, String schemaName, String tableName) {
-        return withMapper(context, DmTableMapper.class,
-                mapper -> mapper.findTableComment(schemaParam(schemaName), objectParam(tableName)));
+        List<TableVO> tables = listTableLikeObjects(context, schemaName, "TABLE");
+        String table = objectParam(tableName);
+        return tables.stream()
+                .filter(item -> table.equalsIgnoreCase(item.getName()))
+                .map(TableVO::getComment)
+                .filter(comment -> comment != null && !comment.isBlank())
+                .findFirst()
+                .orElse(null);
     }
 
     @Override
     public Optional<String> findPrimaryKey(ConnectionContext context, String schemaName, String tableName) {
-        return Optional.ofNullable(withMapper(context, DmTableMapper.class,
-                mapper -> mapper.findPrimaryKey(schemaParam(schemaName), objectParam(tableName))));
+        return primaryKeyColumns(context, schemaParam(schemaName), objectParam(tableName)).stream().findFirst();
     }
 
     @Override
@@ -276,8 +331,12 @@ public class DmAdapter implements DbAdapter {
 
     @Override
     public List<ViewVO> listViews(ConnectionContext context, String schemaName) {
-        return withMapper(context, DmViewMapper.class,
-                mapper -> mapper.listViews(schemaParam(schemaName)));
+        return listTableLikeObjects(context, schemaName, "VIEW").stream().map(table -> {
+            ViewVO view = new ViewVO();
+            view.setName(table.getName());
+            view.setComment(table.getComment());
+            return view;
+        }).toList();
     }
 
     @Override
@@ -299,8 +358,36 @@ public class DmAdapter implements DbAdapter {
 
     @Override
     public List<com.example.webmysql.vo.IndexVO> listIndexes(ConnectionContext context, String schemaName, String tableName) {
-        return withMapper(context, DmIndexMapper.class,
-                mapper -> mapper.listIndexes(schemaParam(schemaName), objectParam(tableName)));
+        String schema = schemaParam(schemaName);
+        String table = objectParam(tableName);
+        Set<String> primaryKeys = primaryKeyColumns(context, schema, table);
+        List<IndexVO> indexes = new ArrayList<>();
+        try (Connection conn = context.getDataSource().getConnection()) {
+            DatabaseMetaData metadata = conn.getMetaData();
+            try (ResultSet rs = metadata.getIndexInfo(null, schema, table, false, false)) {
+                while (rs.next()) {
+                    String indexName = rs.getString("INDEX_NAME");
+                    String columnName = rs.getString("COLUMN_NAME");
+                    if (indexName == null || columnName == null) {
+                        continue;
+                    }
+                    IndexVO index = new IndexVO();
+                    boolean nonUnique = rs.getBoolean("NON_UNIQUE");
+                    index.setIndexName(indexName);
+                    index.setColumnName(columnName);
+                    index.setOrdinalPosition((int) rs.getShort("ORDINAL_POSITION"));
+                    index.setUnique(!nonUnique);
+                    index.setIndexType(primaryKeys.contains(columnName) ? "PRIMARY" : nonUnique ? "INDEX" : "UNIQUE");
+                    indexes.add(index);
+                }
+            }
+            indexes.sort(Comparator
+                    .comparing(IndexVO::getIndexName, Comparator.nullsLast(String::compareToIgnoreCase))
+                    .thenComparing(IndexVO::getOrdinalPosition, Comparator.nullsLast(Integer::compareTo)));
+            return indexes;
+        } catch (SQLException ex) {
+            throw new BizException("鏁版嵁搴撴煡璇㈠け璐ワ細" + ex.getMessage());
+        }
     }
 
     @Override
@@ -386,6 +473,84 @@ public class DmAdapter implements DbAdapter {
                 + "AND o.OBJECT_TYPE IN (" + inTypes + ") "
                 + "ORDER BY o.OBJECT_NAME";
         return jdbcQuery(context, sql);
+    }
+
+    private List<TableVO> listTableLikeObjects(ConnectionContext context, String schemaName, String objectType) {
+        String schema = schemaParam(schemaName);
+        List<TableVO> tables = new ArrayList<>();
+        try (Connection conn = context.getDataSource().getConnection()) {
+            DatabaseMetaData metadata = conn.getMetaData();
+            List<String[]> typeCandidates = new ArrayList<>();
+            if ("TABLE".equals(objectType)) {
+                typeCandidates.add(new String[]{"TABLE"});
+                typeCandidates.add(new String[]{"BASE TABLE"});
+            } else {
+                typeCandidates.add(new String[]{objectType});
+            }
+            for (String[] types : typeCandidates) {
+                try (ResultSet rs = metadata.getTables(null, schema, "%", types)) {
+                    while (rs.next()) {
+                        TableVO vo = new TableVO();
+                        vo.setName(rs.getString("TABLE_NAME"));
+                        vo.setComment(safeString(rs, "REMARKS"));
+                        tables.add(vo);
+                    }
+                }
+                if (!tables.isEmpty()) {
+                    break;
+                }
+            }
+            tables.sort(Comparator.comparing(TableVO::getName, Comparator.nullsLast(String::compareToIgnoreCase)));
+            return tables;
+        } catch (SQLException ex) {
+            throw new BizException("鏁版嵁搴撴煡璇㈠け璐ワ細" + ex.getMessage());
+        }
+    }
+
+    private Set<String> primaryKeyColumns(ConnectionContext context, String schemaName, String tableName) {
+        Set<String> columns = new HashSet<>();
+        try (Connection conn = context.getDataSource().getConnection()) {
+            DatabaseMetaData metadata = conn.getMetaData();
+            try (ResultSet rs = metadata.getPrimaryKeys(null, schemaName, tableName)) {
+                while (rs.next()) {
+                    columns.add(rs.getString("COLUMN_NAME"));
+                }
+            }
+            return columns;
+        } catch (SQLException ex) {
+            throw new BizException("鏁版嵁搴撴煡璇㈠け璐ワ細" + ex.getMessage());
+        }
+    }
+
+    private boolean isUserSchema(String schemaName) {
+        if (schemaName == null || schemaName.isBlank()) {
+            return false;
+        }
+        String upper = schemaName.toUpperCase(java.util.Locale.ROOT);
+        return !upper.startsWith("SYS")
+                && !List.of("INFORMATION_SCHEMA", "CTISYS", "SYSAUDITOR", "SYSSSO", "SYSDBA").contains(upper);
+    }
+
+    private String columnType(String typeName, int columnSize, int decimalDigits) {
+        if (typeName == null) {
+            return "";
+        }
+        String upper = typeName.toUpperCase(java.util.Locale.ROOT);
+        if (List.of("VARCHAR", "VARCHAR2", "CHAR", "NCHAR", "NVARCHAR2").contains(upper) && columnSize > 0) {
+            return upper + "(" + columnSize + ")";
+        }
+        if (List.of("DECIMAL", "NUMERIC", "NUMBER").contains(upper) && columnSize > 0) {
+            return upper + "(" + columnSize + "," + Math.max(decimalDigits, 0) + ")";
+        }
+        return upper;
+    }
+
+    private String safeString(ResultSet rs, String columnName) {
+        try {
+            return rs.getString(columnName);
+        } catch (SQLException ex) {
+            return null;
+        }
     }
 
     private String schemaParam(String schemaName) {

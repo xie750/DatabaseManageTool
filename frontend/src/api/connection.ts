@@ -1,4 +1,4 @@
-import { request, unwrap } from './request';
+import { pathSegment, request, unwrap } from './request';
 import type { ConnectionRequest, ConnectionVO } from '../types/connection';
 
 export function testConnection(data: ConnectionRequest) {
@@ -10,5 +10,5 @@ export function createConnection(data: ConnectionRequest) {
 }
 
 export function closeConnection(connectionId: string) {
-  return unwrap<void>(request.delete(`/connections/${connectionId}`));
+  return unwrap<void>(request.delete(`/connections/${pathSegment(connectionId)}`));
 }
